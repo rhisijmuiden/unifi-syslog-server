@@ -42,8 +42,9 @@ type Pipeline struct {
 	// Forward hands every batch to the forwarding destinations; optional.
 	Forward func([]*unifi.Event)
 
-	rangesMu sync.RWMutex
-	ranges   []store.SiteRange
+	// ranges is replaced as a whole on reload; workers only read it, so an
+	// atomic pointer spares them a shared lock per message.
+	ranges atomic.Pointer[[]store.SiteRange]
 }
 
 func (p *Pipeline) ReloadRanges() {
@@ -51,9 +52,7 @@ func (p *Pipeline) ReloadRanges() {
 	if err != nil {
 		return
 	}
-	p.rangesMu.Lock()
-	p.ranges = r
-	p.rangesMu.Unlock()
+	p.ranges.Store(&r)
 }
 
 func (p *Pipeline) Run(ctx context.Context) {
@@ -107,35 +106,42 @@ func (p *Pipeline) parseLoop(ctx context.Context, out chan<- *unifi.Event) {
 		case <-ctx.Done():
 			return
 		case m := <-p.In:
-			loc := p.Location()
-			e := unifi.Parse(m.Data, m.SourceIP, m.Received, loc)
-			p.rangesMu.RLock()
-			key := m.SourceIP
-			if m.Probe != "" {
-				key += "@" + m.Probe
-			}
-			site, name := p.Meta.Resolve(key, e.Hostname, e.DeviceModel, e.DeviceMAC, e.DeviceVersion, p.ranges, m.Site)
-			p.rangesMu.RUnlock()
-			e.Site = site
-			if m.Probe != "" {
-				e.SetField("probe", m.Probe)
-			}
-			p.Meta.TouchDevice(e.Hostname, e.DeviceModel, e.DeviceMAC, e.DeviceVersion, site, m.SourceIP, m.Received)
-			// Remote locations usually arrive NATed from one WAN address, so the
-			// source name labels the sender, it does not replace device hostnames.
-			if name != "" {
-				e.SetField("source_name", name)
-			}
-			if e.Hostname == "" {
-				e.Hostname = first(name, m.SourceIP)
-			}
-			if p.Enrich != nil {
-				p.Enrich.Apply(e)
-			}
-			p.Stats.Parsed.Add(1)
-			out <- e
+			out <- p.process(m)
 		}
 	}
+}
+
+// process parses, attributes and enriches one message.
+func (p *Pipeline) process(m syslogd.Message) *unifi.Event {
+	loc := p.Location()
+	e := unifi.Parse(m.Data, m.SourceIP, m.Received, loc)
+	key := m.SourceIP
+	if m.Probe != "" {
+		key += "@" + m.Probe
+	}
+	var ranges []store.SiteRange
+	if r := p.ranges.Load(); r != nil {
+		ranges = *r
+	}
+	site, name := p.Meta.Resolve(key, e.Hostname, e.DeviceModel, e.DeviceMAC, e.DeviceVersion, ranges, m.Site)
+	e.Site = site
+	if m.Probe != "" {
+		e.SetField("probe", m.Probe)
+	}
+	p.Meta.TouchDevice(e.Hostname, e.DeviceModel, e.DeviceMAC, e.DeviceVersion, site, m.SourceIP, m.Received)
+	// Remote locations usually arrive NATed from one WAN address, so the
+	// source name labels the sender, it does not replace device hostnames.
+	if name != "" {
+		e.SetField("source_name", name)
+	}
+	if e.Hostname == "" {
+		e.Hostname = first(name, m.SourceIP)
+	}
+	if p.Enrich != nil {
+		p.Enrich.Apply(e)
+	}
+	p.Stats.Parsed.Add(1)
+	return e
 }
 
 func (p *Pipeline) batchLoop(in <-chan *unifi.Event) {

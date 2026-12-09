@@ -8,6 +8,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/rhisijmuiden/unify-syslog-server/internal/unifi"
 )
@@ -131,7 +132,7 @@ func matchTerm(t token) (Matcher, error) {
 	if !hasKey || key == "" || strings.ContainsAny(key, " ") || t.phrase {
 		needle := strings.ToLower(s)
 		return not(func(e *unifi.Event) bool {
-			return strings.Contains(strings.ToLower(e.Message), needle) || strings.Contains(strings.ToLower(e.Raw), needle)
+			return containsLower(e.Message, needle) || containsLower(e.Raw, needle)
 		}, neg), nil
 	}
 	key = strings.ToLower(key)
@@ -201,9 +202,51 @@ func strMatch(get func(*unifi.Event) string, colExpr, val string) Matcher {
 	}
 	if colExpr == "message" || colExpr == "raw" || colExpr == "rule" || colExpr == "client_name" || strings.HasSuffix(colExpr, "_name']") || strings.HasSuffix(colExpr, "_org']") {
 		needle := strings.ToLower(val)
-		return func(e *unifi.Event) bool { return strings.Contains(strings.ToLower(get(e)), needle) }
+		return func(e *unifi.Event) bool { return containsLower(get(e), needle) }
 	}
 	return func(e *unifi.Event) bool { return get(e) == val }
+}
+
+// containsLower is strings.Contains(strings.ToLower(s), needle) for a
+// lower-case needle. Matchers run for every event and destination, so the
+// ASCII case (nearly all log text) compares in place instead of copying s.
+func containsLower(s, needle string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return strings.Contains(strings.ToLower(s), needle)
+		}
+	}
+	for i := 0; i < len(needle); i++ {
+		if c := needle[i]; c >= utf8.RuneSelf || ('A' <= c && c <= 'Z') {
+			// An ASCII s lowers to ASCII without upper case letters.
+			return strings.Contains(strings.ToLower(s), needle)
+		}
+	}
+	n := len(needle)
+	if n == 0 {
+		return true
+	}
+	first := needle[0]
+	for i := 0; i+n <= len(s); i++ {
+		if lowerASCII(s[i]) != first {
+			continue
+		}
+		j := 1
+		for j < n && lowerASCII(s[i+j]) == needle[j] {
+			j++
+		}
+		if j == n {
+			return true
+		}
+	}
+	return false
+}
+
+func lowerASCII(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + ('a' - 'A')
+	}
+	return c
 }
 
 // globEscape keeps "*" as the only wildcard; path.Match would also treat

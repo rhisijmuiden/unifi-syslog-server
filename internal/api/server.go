@@ -106,7 +106,8 @@ const (
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(keepPeer, middleware.RealIP, middleware.Recoverer, securityHeaders)
-	r.Use(middleware.Compress(5, "application/json", "text/html", "text/css", "application/javascript", "image/svg+xml"))
+	// Go serves .js as text/javascript, so list it next to application/javascript.
+	r.Use(middleware.Compress(5, "application/json", "text/html", "text/css", "text/javascript", "application/javascript", "image/svg+xml"))
 
 	r.Route("/api", func(r chi.Router) {
 		r.Use(csrf)
