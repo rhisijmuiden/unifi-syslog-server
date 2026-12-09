@@ -12,7 +12,7 @@ import (
 	"github.com/rhisijmuiden/unify-syslog-server/internal/store"
 )
 
-// peerKey holds the address of the TCP peer, before RealIP replaces
+// peerKey holds the address of the TCP peer, before realIP replaces
 // RemoteAddr with a forwarded address (which a client can make up).
 const peerKey ctxKey = 100
 

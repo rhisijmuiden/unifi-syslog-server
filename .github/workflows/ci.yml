@@ -22,3 +22,18 @@ jobs:
       - run: cd web && node scripts/i18n-check.mjs
       - run: go vet ./... && go test ./...
       - run: bash -n deploy/install.sh deploy/install-clickhouse.sh ct/unify-syslog-server.sh install/unify-syslog-server-install.sh deploy/install-probe.sh ct/unify-syslog-probe.sh install/unify-syslog-probe-install.sh rpi/build-image.sh
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Known vulnerabilities in the Go standard library and modules that
+      # the code actually calls, and in the npm dependencies.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - run: cd web && npm audit --audit-level=moderate

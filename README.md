@@ -462,6 +462,10 @@ Viewers and analysts can be limited to one or more **sites**: they then only see
 
 **Source allowlist** (Configuration → Source allowlist): when on, only syslog from the listed IP addresses or networks is accepted on UDP and TCP; everything else is dropped. *Add known senders* fills the list from the devices that already send logs, and rejected senders are listed so you can allow them with one click. For sites behind NAT, list the public WAN address.
 
+**Sign-in protection**: after 10 failed sign-ins from one IP address, or 30 for one account, sign-in is blocked for 15 minutes. Changing or resetting a password signs that user out on every other device.
+
+**Reverse proxy**: the server only believes `X-Forwarded-For` and `X-Real-IP` from loopback and from the addresses in `trusted_proxies` in `/etc/unify-syslog/config.yaml` (for example `trusted_proxies: ["192.168.1.10"]`). Without that, a client could fake its address to get around the sign-in limit or forge audit log entries.
+
 **Audit log** (Administration → Audit log): sign-ins (including failed ones and the IP address), changes, log searches, exports, backup downloads, restores and rollbacks, with filters and CSV export. Entries are kept for 365 days by default (Administration → Security).
 
 ## Query language

@@ -31,7 +31,18 @@ func New(baseURL, apiKey string, verifyTLS bool) *Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	// Consoles ship with a self-signed certificate, so verification is opt-in.
 	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: !verifyTLS, MinVersion: tls.VersionTLS12}
-	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), APIKey: apiKey, HTTP: &http.Client{Timeout: 30 * time.Second, Transport: tr}}
+	// Go keeps custom headers such as X-API-KEY on redirects, so never
+	// follow one to another host.
+	noCrossHost := func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		if req.URL.Host != via[0].URL.Host {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), APIKey: apiKey, HTTP: &http.Client{Timeout: 30 * time.Second, Transport: tr, CheckRedirect: noCrossHost}}
 }
 
 type Site struct {
