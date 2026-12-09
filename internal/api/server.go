@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"slices"
@@ -105,7 +106,11 @@ const (
 
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(keepPeer, middleware.RealIP, middleware.Recoverer, securityHeaders)
+	var proxies []netip.Prefix
+	if s.Cfg != nil {
+		proxies = parseProxies(s.Cfg.TrustedProxies)
+	}
+	r.Use(keepPeer, realIP(proxies), middleware.Recoverer, securityHeaders)
 	// Go serves .js as text/javascript, so list it next to application/javascript.
 	r.Use(middleware.Compress(5, "application/json", "text/html", "text/css", "text/javascript", "application/javascript", "image/svg+xml"))
 
@@ -634,12 +639,40 @@ func (s *Server) tooManyAttempts(ip string) bool {
 			keep = append(keep, t)
 		}
 	}
-	s.loginFail[ip] = keep
+	if len(keep) == 0 {
+		delete(s.loginFail, ip)
+	} else {
+		s.loginFail[ip] = keep
+	}
 	return len(keep) >= 10
+}
+
+// failCount is the number of failures for key in the last 15 minutes.
+func (s *Server) failCount(key string) int {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	n := 0
+	for _, t := range s.loginFail[key] {
+		if time.Since(t) < 15*time.Minute {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *Server) recordFail(ip string) {
 	s.loginMu.Lock()
+	if s.loginFail == nil {
+		s.loginFail = map[string][]time.Time{}
+	}
+	// Bound memory: drop expired entries once the map gets large.
+	if len(s.loginFail) > 10000 {
+		for k, v := range s.loginFail {
+			if len(v) == 0 || time.Since(v[len(v)-1]) > 15*time.Minute {
+				delete(s.loginFail, k)
+			}
+		}
+	}
 	s.loginFail[ip] = append(s.loginFail[ip], time.Now())
 	s.loginMu.Unlock()
 }
@@ -655,9 +688,18 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		jerr(w, 400, "invalid request")
 		return
 	}
+	// A per-account limit as well, so guessing one password from many
+	// addresses is slowed down too. It is higher than the per-address limit
+	// so a single noisy client cannot lock a user out on its own.
+	userKey := "user:" + strings.ToLower(strings.TrimSpace(req.Username))
+	if s.failCount(userKey) >= 30 {
+		jerr(w, 429, "too many failed attempts, try again in 15 minutes")
+		return
+	}
 	u, err := s.Meta.CheckPassword(req.Username, req.Password)
 	if err != nil {
 		s.recordFail(ip)
+		s.recordFail(userKey)
 		s.Meta.AddAudit(store.AuditEntry{User: req.Username, Action: "login_failed", IP: ip})
 		jerr(w, 401, "incorrect username or password")
 		return
@@ -799,6 +841,11 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Meta.SetPassword(u.ID, req.New); err != nil {
+		jerr(w, 500, err.Error())
+		return
+	}
+	// SetPassword ended every session, including this one: start a new one.
+	if err := s.setSession(w, r, u); err != nil {
 		jerr(w, 500, err.Error())
 		return
 	}

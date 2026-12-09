@@ -209,7 +209,12 @@ func (m *Meta) SetPassword(id int64, password string) error {
 	if err != nil {
 		return err
 	}
-	_, err = m.DB.Exec(`UPDATE users SET password_hash=? WHERE id=?`, string(h), id)
+	if _, err = m.DB.Exec(`UPDATE users SET password_hash=? WHERE id=?`, string(h), id); err != nil {
+		return err
+	}
+	// A new password signs the user out everywhere, so a stolen session
+	// does not survive the reset.
+	_, err = m.DB.Exec(`DELETE FROM sessions WHERE user_id=?`, id)
 	return err
 }
 

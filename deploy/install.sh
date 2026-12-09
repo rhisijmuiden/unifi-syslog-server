@@ -340,6 +340,9 @@ if configures && [[ ! -f "$CONF_DIR/config.yaml" ]]; then
 # UniFi Syslog Server - bootstrap configuration.
 # All other settings are managed in the web interface.
 http_listen: ":${HTTP_PORT}"
+# Behind a reverse proxy, list its address so the real client IP from
+# X-Forwarded-For is used (loopback is always trusted), e.g.:
+# trusted_proxies: ["192.168.1.10", "10.0.0.0/8"]
 data_dir: ${DATA_DIR}
 syslog:
   udp: ":514"

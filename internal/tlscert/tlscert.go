@@ -120,12 +120,11 @@ func ClientConfig(serverName, pin string) *tls.Config {
 			if len(cs.PeerCertificates) == 0 {
 				return errors.New("server sent no certificate")
 			}
-			if pin != "" {
-				for _, c := range cs.PeerCertificates {
-					if Pin(c) == pin {
-						return nil
-					}
-				}
+			// Only the leaf counts: the handshake proves the server holds the
+			// leaf's key, while any other certificate in the chain is just
+			// data the server (or a man in the middle) chose to send.
+			if pin != "" && Pin(cs.PeerCertificates[0]) == pin {
+				return nil
 			}
 			inter := x509.NewCertPool()
 			for _, c := range cs.PeerCertificates[1:] {

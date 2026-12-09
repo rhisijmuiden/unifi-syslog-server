@@ -158,7 +158,12 @@ func (s *Server) serveUDP(uc *net.UDPConn) error {
 	}
 }
 
+// maxTCPConns caps concurrent syslog TCP connections, so a single host
+// cannot exhaust memory or file descriptors by opening connections.
+const maxTCPConns = 2048
+
 func (s *Server) serveTCP(ctx context.Context, ln net.Listener) error {
+	sem := make(chan struct{}, maxTCPConns)
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -173,7 +178,17 @@ func (s *Server) serveTCP(ctx context.Context, ln net.Listener) error {
 			c.Close()
 			continue
 		}
-		go s.handleTCP(ctx, c)
+		select {
+		case sem <- struct{}{}:
+		default:
+			s.Log.Warn("tcp connection limit reached, refusing", "peer", addrIP(c.RemoteAddr()), "limit", maxTCPConns)
+			c.Close()
+			continue
+		}
+		go func() {
+			defer func() { <-sem }()
+			s.handleTCP(ctx, c)
+		}()
 	}
 }
 
