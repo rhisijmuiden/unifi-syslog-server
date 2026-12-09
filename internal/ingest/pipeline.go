@@ -208,3 +208,12 @@ func first(v ...string) string {
 	}
 	return ""
 }
+
+// ResolveSite returns the site of a sender (by IP), as for syslog messages.
+// NetFlow exporters and webhook senders use it.
+func (p *Pipeline) ResolveSite(ip string) string {
+	p.rangesMu.RLock()
+	defer p.rangesMu.RUnlock()
+	site, _ := p.Meta.Resolve(ip, "", "", "", "", p.ranges, "")
+	return site
+}

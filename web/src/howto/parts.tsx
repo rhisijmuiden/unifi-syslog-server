@@ -135,3 +135,19 @@ export function integrations(o: { menu?: number; tab?: number; mode?: number; ma
     ],
   }
 }
+
+/** CyberSecure › Traffic Logging › NetFlow (IPFIX). */
+export function netflowMock(o: { menu?: number; tab?: number; toggle?: number; server?: number; port?: number; apply?: number } = {}): MockSpec {
+  return {
+    path: ['Settings', 'CyberSecure', 'Traffic Logging'],
+    menu: { items: settingsMenu, active: 'CyberSecure', mark: o.menu },
+    tabs: { items: ['Protection', 'Encrypted DNS', 'Ad Blocking', 'Content Filtering', 'Traffic Logging'], active: 'Traffic Logging', mark: o.tab },
+    rows: [
+      { kind: 'heading', label: 'NetFlow (IPFIX)' },
+      { kind: 'toggle', label: 'NetFlow (IPFIX)', on: true, mark: o.toggle },
+      { kind: 'input', label: 'Server Address', value: serverAddress(), mono: true, mark: o.server },
+      { kind: 'input', label: 'Port', value: '2055', mono: true, mark: o.port },
+      { kind: 'button', label: 'Apply Changes', mark: o.apply },
+    ],
+  }
+}

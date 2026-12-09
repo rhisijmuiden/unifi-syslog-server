@@ -289,6 +289,7 @@ func (l *Logs) schema(retention int) []string {
 			`CREATE TABLE IF NOT EXISTS `+l.t("logs_hourly")+on+` AS `+l.local("logs_hourly")+
 				` ENGINE = Distributed('`+l.cluster+`', '`+l.db+`', 'logs_hourly_local', rand())`)
 	}
+	out = append(out, l.extraSchema(on, engine)...)
 	return append(out,
 		`CREATE MATERIALIZED VIEW IF NOT EXISTS `+l.t("logs_hourly_mv")+on+` TO `+l.local("logs_hourly")+` AS
 			SELECT toStartOfHour(ts) AS hour, site, category, action, severity, source_ip, count() AS cnt

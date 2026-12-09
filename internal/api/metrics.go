@@ -105,6 +105,36 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	p.gauge("uss_syslog_tcp_connections", "Open syslog TCP connections.", float64(in.TCPConns))
 	p.counter("uss_syslog_rejected_total", "Messages from sources not on the allowlist.", float64(in.Rejected))
 	p.counter("uss_ingest_dropped_total", "Messages dropped because the ingest queue was full.", float64(in.Dropped))
+	if s.NetFlow != nil {
+		nf := s.NetFlow.Status()
+		p.counter("uss_netflow_packets_total", "NetFlow/IPFIX packets received.", float64(nf.Packets))
+		p.counter("uss_netflow_flows_total", "Flow records decoded.", float64(nf.Flows))
+		p.counter("uss_netflow_inserted_total", "Flow records written to ClickHouse.", float64(nf.Inserted))
+		p.counter("uss_netflow_errors_total", "NetFlow/IPFIX packets that could not be decoded.", float64(nf.Errors))
+		p.counter("uss_netflow_dropped_total", "Flow records dropped because the queue was full.", float64(nf.Dropped))
+	}
+	p.counter("uss_webhooks_received_total", "UniFi Alarm Manager webhooks received.", float64(s.webhooks.Load()))
+	if st, err := s.latestDeviceStats(ctx); err == nil && len(st) > 0 {
+		// Samples of one metric must be grouped, so loop per metric.
+		for _, m := range []struct {
+			name, help string
+			v          func(store.DeviceStat) float64
+		}{
+			{"uss_unifi_device_cpu_percent", "CPU use of a UniFi device (Network API).", func(d store.DeviceStat) float64 { return float64(d.CPU) }},
+			{"uss_unifi_device_memory_percent", "Memory use of a UniFi device (Network API).", func(d store.DeviceStat) float64 { return float64(d.Mem) }},
+			{"uss_unifi_device_uptime_seconds", "Uptime of a UniFi device.", func(d store.DeviceStat) float64 { return float64(d.Uptime) }},
+			{"uss_unifi_device_uplink_tx_bps", "Uplink transmit rate of a UniFi device in bits per second.", func(d store.DeviceStat) float64 { return float64(d.TxBps) }},
+			{"uss_unifi_device_uplink_rx_bps", "Uplink receive rate of a UniFi device in bits per second.", func(d store.DeviceStat) float64 { return float64(d.RxBps) }},
+		} {
+			for _, d := range st {
+				name := d.DeviceName
+				if name == "" {
+					name = d.DeviceMAC
+				}
+				p.gauge(m.name, m.help, m.v(d), "site", d.Site, "device", name, "mac", d.DeviceMAC)
+			}
+		}
+	}
 	if v, ok := in.Kernel["RcvbufErrors"]; ok {
 		p.counter("uss_kernel_udp_receive_buffer_errors_total", "UDP packets the kernel dropped (receive buffer full), for the whole host.", float64(v))
 	}

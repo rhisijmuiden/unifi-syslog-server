@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -27,6 +28,7 @@ import (
 	"github.com/rhisijmuiden/unify-syslog-server/internal/auth"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/backup"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/config"
+	"github.com/rhisijmuiden/unify-syslog-server/internal/devstats"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/enrich"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/forward"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/geoip"
@@ -34,6 +36,7 @@ import (
 	"github.com/rhisijmuiden/unify-syslog-server/internal/i18n"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/ingest"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/mail"
+	"github.com/rhisijmuiden/unify-syslog-server/internal/netflow"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/notify"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/probehub"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/store"
@@ -76,6 +79,12 @@ type Server struct {
 
 	// Filter is the syslog source allowlist.
 	Filter *syslogd.Filter
+	// NetFlow is the flow collector, DevStats the UniFi device statistics
+	// poller and Ingest the syslog queue that webhooks are put on.
+	NetFlow  *netflow.Collector
+	DevStats *devstats.Poller
+	Ingest   chan<- syslogd.Message
+	webhooks atomic.Uint64
 
 	storageJob storageJob
 
@@ -121,6 +130,8 @@ func (s *Server) Handler() http.Handler {
 		// Public attack map links carry their own secret token.
 		r.Get("/public/attack-map/{token}", s.publicAttackMap)
 		r.Get("/public/attack-map/{token}/live", s.publicAttackMapLive)
+		r.Get("/webhooks/unifi/{token}", s.unifiWebhook)
+		r.Post("/webhooks/unifi/{token}", s.unifiWebhook)
 
 		r.Post("/auth/login/totp", s.loginTOTP)
 
@@ -153,6 +164,10 @@ func (s *Server) Handler() http.Handler {
 			r.Post("/search/panels", s.panels)
 			r.Get("/live", s.live)
 			r.Get("/attack-map", s.attackMap)
+			r.Get("/flows", s.listFlows)
+			r.Get("/flows/summary", s.flowSummary)
+			r.Get("/device-stats", s.deviceStats)
+			r.Get("/device-stats/{mac}", s.deviceStatHistory)
 			r.Get("/fields", s.fields)
 			r.Get("/dashboard", s.dashboard)
 			r.Get("/categories", s.listCategories)
@@ -223,6 +238,9 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/settings/attack-map/shares", s.listAttackMapShares)
 				r.Post("/settings/attack-map/shares", s.createAttackMapShare)
 				r.Delete("/settings/attack-map/shares/{id}", s.deleteAttackMapShare)
+				r.Get("/settings/data-sources", s.getDataSources)
+				r.Put("/settings/data-sources", s.putDataSources)
+				r.Post("/settings/data-sources/webhook/rotate", s.rotateWebhook)
 				r.Get("/settings/inventory", s.getInventory)
 				r.Put("/settings/inventory", s.putInventory)
 				r.Get("/site-ranges", s.listRanges)
@@ -344,8 +362,8 @@ func csrf(next http.Handler) http.Handler {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 		default:
-			// Probe endpoints never use the session cookie.
-			if r.Header.Get("X-USS") != "1" && bearer(r) == "" && !strings.HasPrefix(r.URL.Path, "/api/probe/v1/") {
+			// Probe and webhook endpoints never use the session cookie.
+			if r.Header.Get("X-USS") != "1" && bearer(r) == "" && !strings.HasPrefix(r.URL.Path, "/api/probe/v1/") && !strings.HasPrefix(r.URL.Path, "/api/webhooks/") {
 				jerr(w, 403, "CSRF check failed")
 				return
 			}

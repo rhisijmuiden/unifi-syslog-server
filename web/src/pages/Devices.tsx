@@ -8,6 +8,7 @@ import { useAuth } from '../App'
 import { useUrlState } from '../components/Filters'
 import { Badge, Button, Card, Empty, Field, Input, Modal, PageHeader, Select, Spinner, Stat, Toggle, cx, useAsync, useToast } from '../components/ui'
 import { fmtAgo, fmtNum, fmtTime } from '../lib/format'
+import { HealthCell, HealthModal, type DeviceStat } from '../components/DeviceHealth'
 import { t } from '../i18n'
 
 interface Device {
@@ -46,6 +47,10 @@ export default function Devices() {
   const [st, set] = useUrlState({ days: '7', site: '', status: '', q: '' })
   const { data, loading, reload } = useAsync(() => api.get<Device[]>('/devices?days=' + st.days), [st.days])
   const fw = useAsync(() => api.get<FirmwareReport>('/firmware'))
+  const stats = useAsync(() => api.get<{ devices: DeviceStat[]; enabled: boolean }>('/device-stats').catch(() => ({ devices: [], enabled: false })))
+  const health = useMemo(() => new Map((stats.data?.devices ?? []).map((x) => [x.device_mac, x])), [stats.data])
+  const showHealth = health.size > 0
+  const [detail, setDetail] = useState<DeviceStat | null>(null)
   const [edit, setEdit] = useState<Device | null>(null)
   const [settings, setSettings] = useState(false)
 
@@ -97,7 +102,7 @@ export default function Devices() {
               <div className="overflow-x-auto scroll-thin">
                 <table className="w-full text-sm">
                   <thead className="text-left text-[11px] uppercase tracking-wide text-muted"><tr className="border-b border-app">
-                    <th className="w-8 py-3 pl-5" /><th className="px-3 py-3 font-medium">{t('Device')}</th><th className="px-3 py-3 font-medium">{t('Type')}</th><th className="px-3 py-3 font-medium">{t('Firmware')}</th>
+                    <th className="w-8 py-3 pl-5" /><th className="px-3 py-3 font-medium">{t('Device')}</th><th className="px-3 py-3 font-medium">{t('Type')}</th><th className="px-3 py-3 font-medium">{t('Firmware')}</th>{showHealth && <th className="px-3 py-3 font-medium">{t('Health')}</th>}
                     <th className="px-3 py-3 font-medium">MAC</th><th className="px-3 py-3 font-medium">{t('Site')}</th>
                     <th className="px-3 py-3 font-medium text-right">{t('Messages')}</th><th className="px-3 py-3 font-medium text-right">{t('Errors')}</th><th className="px-3 py-3 font-medium">{t('Last seen')}</th>
                     {isAdmin && <th className="px-5 py-3" />}
@@ -119,6 +124,7 @@ export default function Devices() {
                             {outdated.has(d.key) && <span title={outdated.get(d.key)!.reason === 'controller' ? t('UniFi Network offers an update') : t('Newer version {version} runs on other devices of this model', { version: outdated.get(d.key)!.latest })} className="ml-1.5 inline-flex"><Badge className="bg-amber-500/15 text-amber-500 ring-amber-500/30"><ArrowUpCircle className="size-3" />{t('update available')}</Badge></span>}
                             {recentUpgrade(d) && <span title={t('Was {version}, changed on {time}', { version: d.prev_version, time: fmtTime(d.version_changed * 1000) })} className="ml-1.5 inline-flex"><Badge className="bg-cyan-500/15 text-cyan-500 ring-cyan-500/30"><ArrowUpCircle className="size-3" />{t('updated')}</Badge></span>}
                           </td>
+                          {showHealth && <td className="px-3 py-1.5"><HealthCell s={health.get(d.mac)} onClick={() => setDetail(health.get(d.mac)!)} /></td>}
                           <td className="px-3 py-2.5 font-mono text-xs">{d.mac}</td>
                           <td className="px-3 py-2.5"><div>{siteLabel(d.site)}</div><div className="font-mono text-[11px] text-muted">{d.source_ip}</div></td>
                           <td className="px-3 py-2.5 text-right tabular-nums">{fmtNum(d.count)}</td>
@@ -164,6 +170,7 @@ export default function Devices() {
         </Card>
       </div>
 
+      {detail && <HealthModal s={detail} onClose={() => setDetail(null)} />}
       {edit && <EditDevice d={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); reload() }} />}
       {settings && <MonitorSettings onClose={() => setSettings(false)} onSaved={() => { setSettings(false); reload(); fw.reload() }} />}
     </>

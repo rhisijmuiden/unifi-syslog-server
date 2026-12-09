@@ -22,9 +22,12 @@ const (
 	CatSystem   = "system"
 	CatProtect  = "protect" // UniFi Protect cameras and doorbells
 	CatAccess   = "access"  // UniFi Access doors and readers
+	CatWAN      = "wan"     // internet outages, failover, latency and packet loss
+	CatPower    = "power"   // PoE budget, underpowered devices, redundant power
+	CatFlow     = "flow"    // NetFlow/IPFIX traffic flows (summaries only, flows live in their own table)
 )
 
-var AllCategories = []string{CatFirewall, CatIPS, CatWiFi, CatDHCP, CatDNS, CatVPN, CatSwitch, CatAuth, CatAdmin, CatClient, CatDevice, CatSystem, CatProtect, CatAccess}
+var AllCategories = []string{CatFirewall, CatIPS, CatWiFi, CatDHCP, CatDNS, CatVPN, CatSwitch, CatAuth, CatAdmin, CatClient, CatDevice, CatSystem, CatProtect, CatAccess, CatWAN, CatPower}
 
 type Event struct {
 	TS       time.Time

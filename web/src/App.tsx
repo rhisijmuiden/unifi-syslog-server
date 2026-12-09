@@ -6,7 +6,7 @@ import {
   LayoutDashboard, ScrollText, Tags, Router as RouterIcon, MapPin, BellRing, Users, KeyRound, Mail, DatabaseBackup,
   Settings, History, Info, LogOut, Moon, Sun, Menu, X, Languages, Palette,
   ShieldX, Wifi, Network, Lock, Siren, Smartphone, Server, Globe, UserRound, ShieldCheck, ListChecks, Send, RadioTower, Megaphone,
-  Bookmark, Activity, Users2, HardDrive, Gauge, ServerCog, Moon as MoonIcon, Search as SearchIcon, BookOpen, Bot, Radar,
+  Bookmark, Activity, Users2, HardDrive, Gauge, ServerCog, Moon as MoonIcon, Search as SearchIcon, BookOpen, Bot, Radar, Waypoints, Plug,
 } from 'lucide-react'
 import { api, brandingUrl, can, searchLink, searchMatches, type Branding, type SavedSearch, type User } from './api'
 import { roleLabel } from './components/Access'
@@ -47,6 +47,8 @@ import SearchPage from './pages/Search'
 import HowTo from './pages/HowTo'
 import AIAssistants from './pages/AIAssistants'
 import AttackMap from './pages/AttackMap'
+import Flows from './pages/Flows'
+import DataSources from './pages/DataSources'
 
 interface AuthCtx {
   user: User
@@ -150,6 +152,7 @@ export const nav: { section: string; items: NavItem[] }[] = [
   { section: 'Monitoring', items: [
     { to: '/', label: 'Overview', keywords: 'dashboard home statistics', icon: <LayoutDashboard /> },
     { to: '/attack-map', label: 'Live attack map', keywords: 'threat map world attacks blocked firewall live wall display kiosk fullscreen soc', icon: <Radar /> },
+    { to: '/flows', label: 'Traffic flows', keywords: 'netflow ipfix bandwidth top talkers traffic usage clients destinations ports', icon: <Waypoints /> },
     { to: '/logs', label: 'Logs', keywords: 'messages syslog events query', icon: <ScrollText /> },
     { to: '/searches', label: 'Saved searches', keywords: 'bookmarks filters', icon: <Bookmark /> },
     { to: '/categories', label: 'Categories', keywords: 'filters groups', icon: <Tags /> },
@@ -170,6 +173,7 @@ export const nav: { section: string; items: NavItem[] }[] = [
     { to: '/probes', label: 'Remote probes', keywords: 'collectors agents raspberry', icon: <RadioTower />, admin: true },
     { to: '/forwarding', label: 'Forwarding', keywords: 'sentinel elastic splunk logstash siem', icon: <Send />, admin: true },
     { to: '/controllers', label: 'UniFi controllers', keywords: 'network api key sync', icon: <Server />, admin: true },
+    { to: '/data-sources', label: 'UniFi data sources', keywords: 'netflow ipfix device statistics cpu memory alarm manager webhook', icon: <Plug />, admin: true },
     { to: '/geoip', label: 'GeoIP', keywords: 'maxmind countries asn', icon: <Globe />, admin: true },
     { to: '/allowlist', label: 'Source allowlist', keywords: 'senders ip filter', icon: <ListChecks />, admin: true },
   ] },
@@ -328,6 +332,7 @@ function Shell() {
             <Route path="/" element={<Dashboard />} />
             <Route path="/attack-map" element={<AttackMap />} />
             <Route path="/logs" element={<Logs />} />
+            <Route path="/flows" element={<Flows />} />
             <Route path="/search" element={<SearchPage />} />
             <Route path="/searches" element={<SavedSearches />} />
             <Route path="/categories" element={<Categories />} />
@@ -349,6 +354,7 @@ function Shell() {
               <Route path="/forwarding" element={<Forwarding />} />
               <Route path="/probes" element={<Probes />} />
               <Route path="/controllers" element={<Controllers />} />
+              <Route path="/data-sources" element={<DataSources />} />
               <Route path="/geoip" element={<GeoIP />} />
               <Route path="/users" element={<UsersPage />} />
               <Route path="/sso" element={<SSO />} />

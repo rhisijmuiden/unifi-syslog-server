@@ -248,6 +248,8 @@ func classify(e *Event) {
 		e.Message = msg
 	}
 	switch {
+	case app == AlarmApp:
+		parseAlarmWebhook(e, msg)
 	case strings.HasPrefix(msg, "CEF:"):
 		parseCEF(e, msg)
 	case strings.Contains(msg, "IN=") && strings.Contains(msg, "SRC="):
@@ -510,16 +512,41 @@ func parseCEF(e *Event, msg string) {
 	if e.App == "" || e.App == "CEF" {
 		e.App = "unifi-network"
 	}
-	e.SrcIP = first(ext["src"], ext["UNIFIclientIp"])
-	e.DstIP = ext["dst"]
+	// Network 10+ names the local client of a flow UNIFIsrcClient* (outbound)
+	// or UNIFIdstClient* (inbound) instead of src/UNIFIclient*; the source
+	// address of an outbound block is only in UNIFIsrcClientIp.
+	e.SrcIP = first(ext["src"], ext["UNIFIsrcClientIp"], ext["UNIFIclientIp"])
+	e.DstIP = first(ext["dst"], ext["UNIFIdstClientIp"])
 	e.SrcPort = atou16(ext["spt"])
 	e.DstPort = atou16(ext["dpt"])
 	e.Proto = strings.ToLower(ext["proto"])
-	e.ClientMAC = strings.ToLower(first(ext["UNIFIclientMac"], ext["smac"]))
-	e.ClientName = first(ext["UNIFIclientAlias"], ext["UNIFIclientHostname"], ext["shost"])
-	e.ClientIP = ext["UNIFIclientIp"]
+	e.InIf = first(ext["deviceInboundInterface"], ext["UNIFIinInterface"])
+	e.OutIf = first(ext["deviceOutboundInterface"], ext["UNIFIoutInterface"])
+	e.ClientMAC = strings.ToLower(first(ext["UNIFIclientMac"], ext["UNIFIsrcClientMac"], ext["UNIFIdstClientMac"], ext["smac"]))
+	e.ClientName = first(ext["UNIFIclientAlias"], ext["UNIFIsrcClientAlias"], ext["UNIFIdstClientAlias"],
+		ext["UNIFIclientHostname"], ext["UNIFIsrcClientHostname"], ext["UNIFIdstClientHostname"], ext["shost"])
+	e.ClientIP = first(ext["UNIFIclientIp"], ext["UNIFIsrcClientIp"], ext["UNIFIdstClientIp"])
 	e.SSID = ext["UNIFIwifiName"]
-	e.Rule = first(ext["UNIFIpolicyName"], ext["UNIFIipsSignature"], ext["UNIFIrulesetName"], ext["cs1"])
+	e.Rule = first(ext["UNIFIpolicyName"], ext["UNIFIfirewallPolicy"], ext["UNIFIipsSignature"], ext["UNIFIrulesetName"], ext["cs1"])
+	// Short, searchable aliases for the Network 10/11 flow context. The raw
+	// UNIFI* keys stay in fields as well.
+	e.set("direction", strings.ToLower(ext["UNIFIdirection"]))
+	e.set("src_zone", ext["UNIFIsrcZone"])
+	e.set("dst_zone", ext["UNIFIdstZone"])
+	e.set("dst_domain", ext["UNIFIdstDomain"])
+	e.set("dst_region", ext["UNIFIdstRegion"])
+	e.set("risk", strings.ToLower(ext["UNIFIrisk"]))
+	e.set("policy_type", ext["UNIFIpolicyType"])
+	e.set("bytes", ext["UNIFItotalBytes"])
+	e.set("packets", ext["UNIFItotalPackets"])
+	e.set("client_model", ext["UNIFIsrcClientModel"])
+	if ut := ext["UNIFIutcTime"]; ut != "" {
+		if ts, ok := parseCEFTime(ut); ok {
+			if d := ts.Sub(e.Received); d <= MaxClockSkew && d >= -MaxClockSkew {
+				e.TS = ts.UTC()
+			}
+		}
+	}
 	if h := first(ext["UNIFIdeviceName"], ext["UNIFIhost"]); h != "" && e.Hostname == "" {
 		e.Hostname = h
 	}
@@ -561,6 +588,20 @@ func parseCEF(e *Event, msg string) {
 	case e.Category == CatIPS:
 		e.Action = "alert"
 	}
+}
+
+// parseCEFTime reads UNIFIutcTime, seen as RFC 3339 and as epoch milliseconds.
+func parseCEFTime(s string) (time.Time, bool) {
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse("2006-01-02 15:04:05", s); err == nil {
+		return t, true
+	}
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > 1e12 {
+		return time.UnixMilli(n), true
+	}
+	return time.Time{}, false
 }
 
 func splitCEF(s string, n int) []string {
@@ -642,6 +683,12 @@ func cefCategory(cat, sub, name string) string {
 		return CatFirewall
 	case strings.Contains(s, "vpn") || strings.Contains(s, "teleport") || strings.Contains(s, "wireguard") || strings.Contains(s, "site-to-site"):
 		return CatVPN
+	case strings.Contains(s, "wan ") || strings.HasSuffix(s, "wan") || strings.Contains(s, "failover") || strings.Contains(s, "outage") ||
+		strings.Contains(s, "latency") || strings.Contains(s, "packet loss") || strings.Contains(s, "internet"):
+		return CatWAN
+	case strings.Contains(s, "poe") || strings.Contains(s, "underpowered") || strings.Contains(s, "power supply") ||
+		strings.Contains(s, "redundan") || strings.Contains(s, "power"):
+		return CatPower
 	case strings.Contains(s, "admin") || strings.Contains(s, "login") || strings.Contains(s, "accessed"):
 		return CatAdmin
 	case strings.Contains(s, "wifi") || strings.Contains(s, "wireless") || strings.Contains(s, "wlan"):
@@ -660,6 +707,10 @@ func cefCategory(cat, sub, name string) string {
 	switch strings.ToLower(cat) {
 	case "security":
 		return CatIPS
+	case "internet":
+		return CatWAN
+	case "power":
+		return CatPower
 	case "monitoring":
 		return CatDevice
 	}
@@ -1046,6 +1097,10 @@ func parseControllerEvent(e *Event, msg string) {
 		e.Category = CatAdmin
 	case strings.HasPrefix(code, "EVT_IPS_"):
 		e.Category = CatIPS
+	case strings.Contains(strings.ToLower(code), "poe") || strings.Contains(strings.ToLower(code), "power"):
+		e.Category = CatPower
+	case strings.HasPrefix(code, "EVT_GW_WAN") || strings.Contains(code, "_WANTransition") || strings.Contains(code, "_ISP"):
+		e.Category = CatWAN
 	case strings.HasPrefix(code, "EVT_SW_"):
 		e.Category = CatSwitch
 	case strings.HasPrefix(code, "EVT_VPN_"):

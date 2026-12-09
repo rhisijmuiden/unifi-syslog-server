@@ -230,3 +230,9 @@ func addrIP(a net.Addr) string {
 	h, _, _ := net.SplitHostPort(a.String())
 	return h
 }
+
+// SetRecvBuffer asks for a UDP receive buffer of want bytes and returns the
+// size granted; see setRecvBuffer.
+func SetRecvBuffer(uc *net.UDPConn, want int) (effective int, forced bool) {
+	return setRecvBuffer(uc, want)
+}
