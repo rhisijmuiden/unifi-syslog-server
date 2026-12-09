@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, Fragment, lazy, Suspense, useContext, useEffect, useState, type ReactNode } from 'react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, ScrollText, Tags, Router as RouterIcon, MapPin, BellRing, Users, KeyRound, Mail, DatabaseBackup,
@@ -15,38 +15,38 @@ import { BrandHeader } from './components/Brand'
 import { cx, Spinner, ToastProvider, useToast } from './components/ui'
 import InfoModal from './components/InfoModal'
 import Login from './pages/Login'
-import Dashboard from './pages/Dashboard'
-import Logs from './pages/Logs'
-import Categories from './pages/Categories'
-import Devices from './pages/Devices'
-import Sites from './pages/Sites'
-import Alerts from './pages/Alerts'
-import UsersPage from './pages/Users'
-import SSO from './pages/SSO'
-import MailPage from './pages/Mail'
-import Backup from './pages/Backup'
-import SettingsPage from './pages/Settings'
-import BrandingPage from './pages/Branding'
-import Audit from './pages/Audit'
-import Dashboards from './pages/Dashboards'
-import Controllers from './pages/Controllers'
-import GeoIP from './pages/GeoIP'
-import Clients from './pages/Clients'
-import Account from './pages/Account'
-import Security from './pages/Security'
-import Allowlist from './pages/Allowlist'
-import Forwarding from './pages/Forwarding'
-import Probes from './pages/Probes'
-import Notifications from './pages/Notifications'
-import SavedSearches from './pages/SavedSearches'
-import SystemStatus from './pages/Status'
-import Storage from './pages/Storage'
-import Monitoring from './pages/Monitoring'
-import HighAvailability from './pages/HighAvailability'
-import SearchPage from './pages/Search'
-import HowTo from './pages/HowTo'
-import AIAssistants from './pages/AIAssistants'
-import AttackMap from './pages/AttackMap'
+const Dashboard = lazy(() => import('./pages/Dashboard'))
+const Logs = lazy(() => import('./pages/Logs'))
+const Categories = lazy(() => import('./pages/Categories'))
+const Devices = lazy(() => import('./pages/Devices'))
+const Sites = lazy(() => import('./pages/Sites'))
+const Alerts = lazy(() => import('./pages/Alerts'))
+const UsersPage = lazy(() => import('./pages/Users'))
+const SSO = lazy(() => import('./pages/SSO'))
+const MailPage = lazy(() => import('./pages/Mail'))
+const Backup = lazy(() => import('./pages/Backup'))
+const SettingsPage = lazy(() => import('./pages/Settings'))
+const BrandingPage = lazy(() => import('./pages/Branding'))
+const Audit = lazy(() => import('./pages/Audit'))
+const Dashboards = lazy(() => import('./pages/Dashboards'))
+const Controllers = lazy(() => import('./pages/Controllers'))
+const GeoIP = lazy(() => import('./pages/GeoIP'))
+const Clients = lazy(() => import('./pages/Clients'))
+const Account = lazy(() => import('./pages/Account'))
+const Security = lazy(() => import('./pages/Security'))
+const Allowlist = lazy(() => import('./pages/Allowlist'))
+const Forwarding = lazy(() => import('./pages/Forwarding'))
+const Probes = lazy(() => import('./pages/Probes'))
+const Notifications = lazy(() => import('./pages/Notifications'))
+const SavedSearches = lazy(() => import('./pages/SavedSearches'))
+const SystemStatus = lazy(() => import('./pages/Status'))
+const Storage = lazy(() => import('./pages/Storage'))
+const Monitoring = lazy(() => import('./pages/Monitoring'))
+const HighAvailability = lazy(() => import('./pages/HighAvailability'))
+const SearchPage = lazy(() => import('./pages/Search'))
+const HowTo = lazy(() => import('./pages/HowTo'))
+const AIAssistants = lazy(() => import('./pages/AIAssistants'))
+const AttackMap = lazy(() => import('./pages/AttackMap'))
 
 interface AuthCtx {
   user: User
@@ -324,6 +324,8 @@ function Shell() {
           </div>
         )}
         <div className="mx-auto max-w-[1600px] p-4 sm:p-6 lg:p-8">
+          {/* Pages are split into their own chunks and loaded on first visit. */}
+          <Suspense fallback={<div className="flex justify-center py-20"><Spinner /></div>}>
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/attack-map" element={<AttackMap />} />
@@ -362,6 +364,7 @@ function Shell() {
             </>}
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </Suspense>
         </div>
       </main>
       <InfoModal open={info} onClose={() => setInfo(false)} />
