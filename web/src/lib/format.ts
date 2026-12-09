@@ -67,6 +67,8 @@ export const categoryMeta: Record<string, { label: string; slot?: keyof typeof s
   system: { label: 'System' },
   protect: { label: 'Protect' },
   access: { label: 'Access' },
+  wan: { label: 'WAN / Internet' },
+  power: { label: 'Power / PoE' },
 }
 export const primaryCategories = Object.keys(categoryMeta).filter((k) => categoryMeta[k].slot)
 const isDark = () => document.documentElement.classList.contains('dark')

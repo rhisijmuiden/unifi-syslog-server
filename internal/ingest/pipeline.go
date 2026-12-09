@@ -113,8 +113,12 @@ func (p *Pipeline) parseLoop(ctx context.Context, out chan<- *unifi.Event) {
 
 // process parses, attributes and enriches one message.
 func (p *Pipeline) process(m syslogd.Message) *unifi.Event {
-	loc := p.Location()
-	e := unifi.Parse(m.Data, m.SourceIP, m.Received, loc)
+	var e *unifi.Event
+	if m.Origin == syslogd.OriginWebhook {
+		e = unifi.ParseWebhook(m.Data, m.SourceIP, m.Received)
+	} else {
+		e = unifi.Parse(m.Data, m.SourceIP, m.Received, p.Location())
+	}
 	key := m.SourceIP
 	if m.Probe != "" {
 		key += "@" + m.Probe
@@ -213,4 +217,15 @@ func first(v ...string) string {
 		}
 	}
 	return ""
+}
+
+// ResolveSite returns the site of a sender (by IP), as for syslog messages.
+// NetFlow exporters and webhook senders use it.
+func (p *Pipeline) ResolveSite(ip string) string {
+	var ranges []store.SiteRange
+	if r := p.ranges.Load(); r != nil {
+		ranges = *r
+	}
+	site, _ := p.Meta.Resolve(ip, "", "", "", "", ranges, "")
+	return site
 }

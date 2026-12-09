@@ -50,6 +50,17 @@ curl -s -H "Authorization: Bearer $TOKEN" -o blocked.csv \
   "http://syslog.example.com:8080/api/search/export?format=csv&query=action:block&from=2026-10-01T00:00:00Z&to=2026-10-02T00:00:00Z"
 ```
 
+## Traffic flows and device statistics
+
+See [DATA-SOURCES.md](DATA-SOURCES.md). Results are limited to the sites of the token.
+
+| Method and path | Parameters | Returns |
+|---|---|---|
+| `GET /api/flows` | `from`, `to`, `site`, `ip`, `client`, `port`, `proto`, `country`, `direction`, `limit` | Latest flows |
+| `GET /api/flows/summary` | as above | Totals, throughput series and top clients, destinations, services, countries and networks |
+| `GET /api/device-stats` | | Latest sample per device (last hour) |
+| `GET /api/device-stats/{mac}` | `from`, `to` | Averaged samples of one device |
+
 ## Inventory and status
 
 | Method and path | Returns |

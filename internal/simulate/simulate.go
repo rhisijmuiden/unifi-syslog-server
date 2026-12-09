@@ -89,6 +89,16 @@ func message(r *rand.Rand, site int) string {
 			ts, ap, 2000+r.Intn(999), c.mac, r.Intn(3), pick(r, []string{"fixup", "soft failure", "success"}), r.Intn(3))
 	case n < 72:
 		return fmt.Sprintf(`<30>%s %s dnsmasq-dhcp[%d]: DHCPACK(br0) %s %s %s`, ts, gw, 1000+r.Intn(999), lan, c.mac, c.name)
+	case n < 75:
+		return fmt.Sprintf(`<14>%s %s CEF:0|Ubiquiti|UniFi Network|11.0.104|203|Blocked by Firewall|4|proto=TCP spt=%d dpt=%d act=blocked dst=%s deviceInboundInterface=br0 deviceOutboundInterface=eth8 UNIFIcategory=Security UNIFIsubCategory=Firewall UNIFIhost=%s UNIFIrisk=%s UNIFIpolicyName=Block IoT to internet UNIFIdirection=Outbound UNIFIsrcZone=Internal UNIFIdstZone=External UNIFIdstDomain=%s UNIFIsrcClientIp=%s UNIFIsrcClientMac=%s UNIFIsrcClientHostname=%s UNIFItotalBytes=%d msg=Blocked outbound traffic`,
+			ts, gw, 1024+r.Intn(60000), pick(r, []int{443, 80, 53, 123}), pick(r, attackers), gw, pick(r, []string{"low", "medium", "high"}),
+			pick(r, []string{"telemetry.example.net", "tracker.example.com", "ads.example.org"}), lan, c.mac, c.name, 60+r.Intn(2000))
+	case n < 76:
+		return fmt.Sprintf(`<11>%s %s CEF:0|Ubiquiti|UniFi Network|11.0.104|300|%s|7|UNIFIcategory=Internet UNIFIsubCategory=%s UNIFIhost=%s msg=%s`,
+			ts, gw, pick(r, []string{"WAN Failover", "High Latency", "Packet Loss"}), pick(r, []string{"Outage & Failover", "Performance"}), gw, "Internet 1 degraded")
+	case n < 77:
+		return fmt.Sprintf(`<12>%s %s CEF:0|Ubiquiti|UniFi Network|11.0.104|310|%s|5|UNIFIcategory=Power UNIFIsubCategory=PoE UNIFIhost=%s UNIFIdeviceName=USW-24-PoE msg=PoE budget exceeded on port %d`,
+			ts, gw, pick(r, []string{"Insufficient PoE Output", "PoE Availability Exceeded", "AP Underpowered"}), gw, 1+r.Intn(24))
 	case n < 78:
 		return fmt.Sprintf(`<14>%s %s CEF:0|Ubiquiti|UniFi Network|9.1.120|400|WiFi Client Connected|1|UNIFIcategory=Monitoring UNIFIsubCategory=WiFi UNIFIhost=%s UNIFIclientAlias=%s UNIFIclientMac=%s UNIFIclientIp=%s UNIFIwifiName=%s UNIFIdeviceName=AP-%d msg=%s connected to %s`,
 			ts, gw, gw, c.name, c.mac, lan, pick(r, ssids), r.Intn(6), c.name, pick(r, ssids))

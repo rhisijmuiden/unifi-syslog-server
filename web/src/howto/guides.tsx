@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type { ReactNode } from 'react'
-import { Rocket, ShieldX, Siren, Network, Wifi, Globe, Lock, UserCog, Cctv, LifeBuoy } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Rocket, ShieldX, Siren, Network, Wifi, Globe, Lock, UserCog, Cctv, LifeBuoy, Waypoints, PlugZap, Cpu, BellRing } from 'lucide-react'
 import { t } from '../i18n'
 import Mockup from './Mockup'
 import { Flow } from './Flow'
-import { integrations, Note, Path, rich, Sample, Section, serverAddress, settingsMenu, Step, Steps, trafficLogging, UI, Verify } from './parts'
+import { integrations, netflowMock, Note, Path, rich, Sample, Section, serverAddress, settingsMenu, Step, Steps, trafficLogging, UI, Verify } from './parts'
 
 export interface Guide {
   id: string
@@ -347,6 +348,122 @@ export const guides: Guide[] = [
             <p>{t('Not every UniFi OS version offers Protect and Access here yet. If you do not see them, update the console and the Protect and Access apps first.')}</p>
           </Note>
           <Verify query="category:protect OR category:access" />
+        </Section>
+      </>
+    ),
+  },
+  {
+    id: 'netflow',
+    icon: <Waypoints />,
+    color: '#0ea5e9',
+    title: () => t('Traffic flows (NetFlow / IPFIX)'),
+    summary: () => t('Bandwidth per client, top destinations, countries and services, including allowed traffic that syslog never shows.'),
+    categories: [],
+    body: () => (
+      <>
+        <Section title={t('Why flows')}>
+          <p className="text-sm text-muted">{t('Syslog tells you what was blocked. Flows tell you what was allowed: which client talked to which address, over which port, and how much. UniFi does not send traffic logs to a SIEM yet, so NetFlow is the way to get them.')}</p>
+        </Section>
+        <Section title={t('1. Turn on the collector here')}>
+          <Steps>
+            <Step n={1}>{rich(t('Open {page} and switch on {opt}.'), { page: <Link to="/data-sources" className="font-medium text-indigo-500 hover:underline">{t('UniFi data sources')}</Link>, opt: <UI>{t('Receive NetFlow / IPFIX')}</UI> })}</Step>
+            <Step n={2}>{rich(t('Keep port {port} unless something else uses it, and click {save}.'), { port: <b className="font-mono">2055</b>, save: <UI>{t('Save')}</UI> })}</Step>
+          </Steps>
+        </Section>
+        <Section title={t('2. Send flows from the gateway')}>
+          <Steps>
+            <Step n={1}>{rich(t('In the UniFi Network app open {path}.'), { path: <Path p="Settings > CyberSecure > Traffic Logging" /> })}</Step>
+            <Step n={2}>{rich(t('Switch on {opt}.'), { opt: <UI>NetFlow (IPFIX)</UI> })}</Step>
+            <Step n={3}>{rich(t('Enter {addr} as {opt} and port {port}, then click {apply}.'), { addr: <b className="font-mono">{serverAddress()}</b>, opt: <UI>Server Address</UI>, port: <b className="font-mono">2055</b>, apply: <UI>Apply Changes</UI> })}</Step>
+          </Steps>
+          <Mockup spec={netflowMock({ menu: 1, toggle: 2, server: 3, port: 3, apply: 3 })} caption={t('NetFlow (IPFIX)')} />
+          <Note warn title={t('Requirements')}>
+            <p>{t('UniFi Network 9.1 or newer and UniFi OS 4.2.8 or newer. The console needs an internal SSD or added storage for traffic logging, even when it only exports.')}</p>
+            <p>{t('Smaller gateways (UDR, Express, UCG Ultra, UXG Lite) only log blocked traffic; UDM Pro/SE, UCG Max/Fiber, EFG and UXG Pro/Enterprise also log allowed traffic.')}</p>
+          </Note>
+        </Section>
+        <Section title={t('Check that it arrives')}>
+          <p className="text-sm text-muted">{rich(t('The first flows show up within a minute. {page} lists every exporter with its NetFlow version and sampling rate. UniFi samples traffic, so byte counts are estimates.'), { page: <b>{t('UniFi data sources')}</b> })}</p>
+          <div className="flex flex-wrap gap-2"><Link to="/flows" className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm ring-1 ring-[var(--border)] hover:bg-[var(--panel-2)]"><Waypoints className="size-4 text-indigo-400" />{t('Open traffic flows')}</Link></div>
+          <Note>
+            <p>{t('Flows need UDP port 2055 to reach this server. Remote probes do not relay flows yet, so for other sites open the port or use a VPN.')}</p>
+          </Note>
+        </Section>
+      </>
+    ),
+  },
+  {
+    id: 'internet-power',
+    icon: <PlugZap />,
+    color: '#f97316',
+    title: () => t('Internet outages and power (PoE)'),
+    summary: () => t('WAN failover, high latency and packet loss, PoE budget exceeded and underpowered access points.'),
+    categories: ['wan', 'power'],
+    body: () => (
+      <>
+        <Section title={t('Send the events')}>
+          <Steps>
+            <Step n={1}>{rich(t('Open {path}.'), { path: <Path p="Settings > Control Plane > Integrations" /> })}</Step>
+            <Step n={2}>{rich(t('Under {opt}, tick {a} (Outage & Failover, Performance) and {b} (PoE, Redundancy).'), { opt: <UI>Activity Logging (Syslog)</UI>, a: <UI>Internet</UI>, b: <UI>Power</UI> })}</Step>
+          </Steps>
+          <Sample lines={[
+            'CEF:0|Ubiquiti|UniFi Network|10.0.160|300|WAN Failover|7|UNIFIcategory=Internet UNIFIsubCategory=Outage & Failover ...',
+            'CEF:0|Ubiquiti|UniFi Network|10.0.160|310|Insufficient PoE Output|5|UNIFIcategory=Power UNIFIsubCategory=PoE ...',
+          ]} />
+          <Verify query="category:wan OR category:power" />
+        </Section>
+        <Note>
+          <p>{rich(t('Combine with {alerts}: for example an alert when category:wan appears, so you hear about a failover even when the backup line hides it.'), { alerts: <b>{t('Alerts')}</b> })}</p>
+        </Note>
+      </>
+    ),
+  },
+  {
+    id: 'device-stats',
+    icon: <Cpu />,
+    color: '#10b981',
+    title: () => t('Device health (CPU, memory, throughput)'),
+    summary: () => t('CPU, memory, load, uptime and uplink throughput of every gateway, switch and access point.'),
+    categories: [],
+    body: () => (
+      <>
+        <Section title={t('How it works')}>
+          <p className="text-sm text-muted">{t('This does not use syslog. The server asks the UniFi Network API for the latest statistics of every online device, every minute by default.')}</p>
+          <Steps>
+            <Step n={1}>{rich(t('Add your console under {page} with an API key (UniFi Network 9.0 or newer).'), { page: <Link to="/controllers" className="font-medium text-indigo-500 hover:underline">{t('UniFi controllers')}</Link> })}</Step>
+            <Step n={2}>{rich(t('Open {page} and switch on {opt}.'), { page: <Link to="/data-sources" className="font-medium text-indigo-500 hover:underline">{t('UniFi data sources')}</Link>, opt: <UI>{t('Collect device statistics')}</UI> })}</Step>
+            <Step n={3}>{rich(t('The values appear on {page}; click a device for its history. Prometheus gets them as {metric}.'), { page: <b>{t('Devices')}</b>, metric: <code className="font-mono text-xs">uss_unifi_device_*</code> })}</Step>
+          </Steps>
+        </Section>
+      </>
+    ),
+  },
+  {
+    id: 'alarm-manager',
+    icon: <BellRing />,
+    color: '#e11d48',
+    title: () => t('Alarm Manager webhooks'),
+    summary: () => t('Alarms you build in UniFi Alarm Manager (Network, Protect, Access) arrive here as log lines.'),
+    categories: ['protect', 'access', 'device'],
+    body: () => (
+      <>
+        <Section title={t('1. Create the webhook address')}>
+          <Steps>
+            <Step n={1}>{rich(t('Open {page} and switch on {opt}.'), { page: <Link to="/data-sources" className="font-medium text-indigo-500 hover:underline">{t('UniFi data sources')}</Link>, opt: <UI>{t('Accept Alarm Manager webhooks')}</UI> })}</Step>
+            <Step n={2}>{t('Save, then copy the webhook URL. The long code in it is the password; anyone with the URL can add log lines.')}</Step>
+          </Steps>
+        </Section>
+        <Section title={t('2. Use it in Alarm Manager')}>
+          <Steps>
+            <Step n={1}>{t('In UniFi Network, Protect or Access open Alarm Manager and create an alarm (or edit one).')}</Step>
+            <Step n={2}>{rich(t('Add the action {act}, choose {method} and paste the URL.'), { act: <UI>Webhook</UI>, method: <UI>POST</UI> })}</Step>
+            <Step n={3}>{t('Use the Test button in Alarm Manager; the test arrives within seconds.')}</Step>
+          </Steps>
+          <Sample lines={['{"alarm":{"name":"Front door person","triggers":[{"key":"person","device":"F4E2C6AABBCC"}]},"timestamp":1733770000000}']} />
+          <Note>
+            <p>{t('Snapshots in the webhook are left out, so log lines stay small. Smart detections land in Protect, door events in Access, the rest by the alarm name (Internet, PoE, devices).')}</p>
+          </Note>
+          <Verify query="app:unifi-alarm-manager" />
         </Section>
       </>
     ),

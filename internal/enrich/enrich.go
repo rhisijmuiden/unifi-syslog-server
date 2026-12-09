@@ -247,3 +247,35 @@ func (x *Enricher) Device(mac string) (store.ControllerDevice, bool) {
 	d, ok := x.devices[strings.ToLower(mac)]
 	return d, ok
 }
+
+// ClientByIP returns the MAC and display name of the client that holds ip
+// at site, if known.
+func (x *Enricher) ClientByIP(site, ip string) (mac, name string) {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	mac = x.macByIP(site, ip)
+	if c, ok := x.clients[mac]; ok && mac != "" {
+		return mac, displayName(c)
+	}
+	return mac, ""
+}
+
+// ClientName returns the display name of the client with this MAC.
+func (x *Enricher) ClientName(mac string) string {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	if c, ok := x.clients[mac]; ok {
+		return displayName(c)
+	}
+	return ""
+}
+
+// GeoIP returns the country, AS number and AS organisation of a public
+// address, when GeoIP is enabled.
+func (x *Enricher) GeoIP(a netip.Addr) (country string, asn uint32, org string) {
+	if x.Geo == nil || !x.Geo.Active() || !a.IsValid() {
+		return "", 0, ""
+	}
+	info := x.Geo.Lookup(a)
+	return info.Country, uint32(info.ASN), info.Org
+}

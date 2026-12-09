@@ -7,7 +7,7 @@
 //	unify-syslog user passwd <name>               reset a password
 //	unify-syslog update [--check]                 update to the latest release on the configured channel
 //	unify-syslog update rollback [version]        switch back to a kept previous version
-//	unify-syslog simulate [--target 127.0.0.1:514] [--rate 200] [--duration 60s] [--sites 3]
+//	unify-syslog simulate [--target 127.0.0.1:514] [--rate 200] [--duration 60s] [--sites 3] [--netflow 127.0.0.1:2055]
 //	unify-syslog version
 package main
 
@@ -34,6 +34,7 @@ import (
 	"github.com/rhisijmuiden/unify-syslog-server/internal/auth"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/backup"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/config"
+	"github.com/rhisijmuiden/unify-syslog-server/internal/devstats"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/enrich"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/forward"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/geoip"
@@ -41,6 +42,7 @@ import (
 	"github.com/rhisijmuiden/unify-syslog-server/internal/ingest"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/mail"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/mcpbridge"
+	"github.com/rhisijmuiden/unify-syslog-server/internal/netflow"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/notify"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/probehub"
 	"github.com/rhisijmuiden/unify-syslog-server/internal/simulate"
@@ -213,7 +215,9 @@ func serve(cfgPath string) error {
 	}()
 	mon := &sysstatus.Monitor{Sys: sysStats, Ing: ingStats, Filter: filter, Logs: logs, Notify: notifier, Mailer: mailer, Log: log, DataDir: cfg.DataDir,
 		Queue: func() (int, int) { return len(queue), cap(queue) }, Started: time.Now()}
-	apiSrv := &api.Server{Cfg: cfg, Meta: meta, Logs: logs, Mailer: mailer, Backup: bk, Updater: upd, Entra: &auth.Entra{Meta: meta},
+	flows := &netflow.Collector{Meta: meta, Logs: logs, Enrich: enricher, Resolve: pipe.ResolveSite, Filter: filter, Log: log, ReadBuf: cfg.Syslog.UDPReadBuffer}
+	stats := &devstats.Poller{Meta: meta, Logs: logs, Log: log}
+	apiSrv := &api.Server{NetFlow: flows, DevStats: stats, Ingest: queue, Cfg: cfg, Meta: meta, Logs: logs, Mailer: mailer, Backup: bk, Updater: upd, Entra: &auth.Entra{Meta: meta},
 		Alerts: al, Notify: notifier, Forward: fwd, HA: haNode, Probes: hub, TLSPin: pin, Pipeline: pipe, Enrich: enricher, Syncer: syncer, Geo: geo, SysStats: sysStats, Status: mon, IngStats: ingStats, UI: web.Dist(), Log: log, Started: time.Now(), Restart: restart, Filter: filter,
 		OnSettings: func(g store.GeneralSettings) { setLoc(g.Timezone) }}
 
@@ -237,6 +241,8 @@ func serve(cfgPath string) error {
 	go geo.Run(ctx)
 	go haNode.Gate(ctx, "probe checks", hub.Run)
 	go haNode.Gate(ctx, "unifi sync", syncer.Run)
+	go flows.Run(ctx)
+	go haNode.Gate(ctx, "unifi device statistics", stats.Run)
 	go func() {
 		t := time.NewTicker(time.Hour)
 		defer t.Stop()
@@ -409,8 +415,18 @@ func simulateCmd(args []string) error {
 	rate := fs.Int("rate", 200, "messages per second")
 	dur := fs.Duration("duration", time.Minute, "how long to send")
 	sites := fs.Int("sites", 3, "number of simulated sites")
+	flows := fs.String("netflow", "", "also send IPFIX flows to this address (e.g. 127.0.0.1:2055)")
+	flowRate := fs.Int("flow-rate", 50, "flows per second per site")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *flows != "" {
+		errc := make(chan error, 1)
+		go func() { errc <- simulate.RunFlows(*flows, *flowRate, *dur, *sites, func(s string) { fmt.Println(s) }) }()
+		if err := simulate.Run(*target, *rate, *dur, *sites, func(s string) { fmt.Println(s) }); err != nil {
+			return err
+		}
+		return <-errc
 	}
 	return simulate.Run(*target, *rate, *dur, *sites, func(s string) { fmt.Println(s) })
 }

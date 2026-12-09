@@ -172,3 +172,108 @@ func TestCoreDNSAdBlock(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 }
+
+// Network 10/11 firewall events carry the local client as UNIFIsrcClient*
+// and have no src= field.
+func TestCEFNetwork11Firewall(t *testing.T) {
+	e := p(t, `<14>Oct 17 19:55:06 UDM-Pro CEF:0|Ubiquiti|UniFi Network|11.0.104|203|Blocked by Firewall|4|proto=TCP spt=51544 dpt=443 act=blocked app=https dst=203.0.113.9 deviceInboundInterface=br0 deviceOutboundInterface=eth8 UNIFIcategory=Security UNIFIsubCategory=Firewall UNIFIhost=UDM-Pro UNIFIrisk=Low UNIFIpolicyName=Block IoT UNIFIpolicyType=Firewall UNIFIdirection=Outbound UNIFIsrcZone=Internal UNIFIdstZone=External UNIFIdstRegion=US UNIFIdstDomain=tracker.example UNIFIsrcClientIp=192.168.1.50 UNIFIsrcClientMac=AA:BB:CC:DD:EE:FF UNIFIsrcClientAlias=Living room TV UNIFIsrcClientHostname=tv UNIFItotalBytes=1200 UNIFItotalPackets=4 msg=Blocked outbound`)
+	if e.Category != CatFirewall || e.Action != "block" || e.Rule != "Block IoT" {
+		t.Fatalf("cat/action/rule: %q %q %q", e.Category, e.Action, e.Rule)
+	}
+	if e.SrcIP != "192.168.1.50" || e.DstIP != "203.0.113.9" || e.ClientMAC != "aa:bb:cc:dd:ee:ff" || e.ClientName != "Living room TV" || e.ClientIP != "192.168.1.50" {
+		t.Fatalf("client: %+v", e)
+	}
+	if e.InIf != "br0" || e.OutIf != "eth8" {
+		t.Fatalf("interfaces: %q %q", e.InIf, e.OutIf)
+	}
+	f := e.Fields
+	if f["dst_domain"] != "tracker.example" || f["risk"] != "low" || f["direction"] != "outbound" || f["src_zone"] != "Internal" || f["dst_zone"] != "External" || f["bytes"] != "1200" {
+		t.Fatalf("fields: %+v", f)
+	}
+}
+
+func TestCEFUTCTime(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	raw := `<14>Oct 17 19:55:06 UDM CEF:0|Ubiquiti|UniFi Network|11.0.104|203|Blocked by Firewall|4|UNIFIcategory=Security UNIFIsubCategory=Firewall UNIFIutcTime=` + now.Add(-time.Minute).Format(time.RFC3339)
+	e := Parse([]byte(raw), "10.0.0.1", now, time.UTC)
+	if !e.TS.Equal(now.Add(-time.Minute)) {
+		t.Fatalf("ts %v", e.TS)
+	}
+}
+
+func TestCEFWANAndPower(t *testing.T) {
+	cases := []struct{ line, cat string }{
+		{`CEF:0|Ubiquiti|UniFi Network|10.0.160|300|WAN Failover|7|UNIFIcategory=Internet UNIFIsubCategory=Outage & Failover UNIFIhost=UDM msg=Internet 1 is down, switched to Internet 2`, CatWAN},
+		{`CEF:0|Ubiquiti|UniFi Network|10.0.160|301|High Latency|4|UNIFIcategory=Internet UNIFIsubCategory=Performance msg=Latency above 150 ms`, CatWAN},
+		{`CEF:0|Ubiquiti|UniFi Network|10.0.160|302|Packet Loss|4|UNIFIcategory=Internet UNIFIsubCategory=Performance`, CatWAN},
+		{`CEF:0|Ubiquiti|UniFi Network|10.0.160|310|Insufficient PoE Output|5|UNIFIcategory=Power UNIFIsubCategory=PoE UNIFIdeviceName=USW-24`, CatPower},
+		{`CEF:0|Ubiquiti|UniFi Network|10.0.160|311|AP Underpowered|5|UNIFIcategory=Power UNIFIsubCategory=PoE`, CatPower},
+		{`CEF:0|Ubiquiti|UniFi Network|10.0.160|312|Power Supply Failed|7|UNIFIcategory=Power UNIFIsubCategory=Redundancy`, CatPower},
+		{`CEF:0|Ubiquiti|UniFi Network|10.0.160|400|WiFi Client Connected|1|UNIFIcategory=Monitoring UNIFIsubCategory=WiFi`, CatWiFi},
+	}
+	for _, c := range cases {
+		if e := p(t, `<14>Oct 17 19:55:06 UDM `+c.line); e.Category != c.cat {
+			t.Errorf("%s: got %q want %q", c.line, e.Category, c.cat)
+		}
+	}
+	if e := p(t, `<14>Oct 17 19:55:06 UDM unifi: EVT_GW_WANTransition: Gateway[aa:bb:cc:dd:ee:ff] WAN transitioned to WAN2`); e.Category != CatWAN {
+		t.Errorf("EVT WAN: %q", e.Category)
+	}
+	if e := p(t, `<14>Oct 17 19:55:06 USW unifi: EVT_SW_PoeOverload: Switch[aa:bb:cc:dd:ee:ff] PoE overload on port 4`); e.Category != CatPower {
+		t.Errorf("EVT PoE: %q", e.Category)
+	}
+}
+
+func pw(t *testing.T, raw string) *Event {
+	t.Helper()
+	return ParseWebhook([]byte(raw), "10.0.0.1", recv)
+}
+
+// TestAlarmSpoofedSyslog: a plain syslog line that claims the alarm app
+// name must not be read as a UniFi alarm.
+func TestAlarmSpoofedSyslog(t *testing.T) {
+	e := p(t, alarmLine(`{"alarm":{"name":"Fake","triggers":[{"key":"person"}]}}`))
+	if e.Fields["alarm"] != "" || e.Category == CatProtect || e.Action == "alert" {
+		t.Fatalf("spoofed syslog parsed as alarm: %+v", e)
+	}
+}
+
+func alarmLine(body string) string {
+	return `<12>1 2024-10-17T19:55:06Z - ` + AlarmApp + ` - - - ` + body
+}
+
+func TestAlarmWebhookProtect(t *testing.T) {
+	e := pw(t, alarmLine(`{"alarm":{"name":"Front door person","sources":[{"device":"F4E2C6AABBCC","type":"include"}],"conditions":[{"condition":{"type":"is","source":"person"}}],"triggers":[{"key":"person","device":"F4E2C6AABBCC","eventId":"671234"}],"eventPath":"/protect/events/event/671234"},"timestamp":1729194906000}`))
+	if e.Category != CatProtect || e.EventType != "person_detected" || e.Action != "alert" || e.App != AlarmApp {
+		t.Fatalf("%+v", e)
+	}
+	if e.Fields["alarm"] != "Front door person" || e.Fields["event_id"] != "671234" || e.Fields["device_mac"] != "f4:e2:c6:aa:bb:cc" || e.DeviceMAC != "" || e.Message != "Alarm: Front door person (person)" {
+		t.Fatalf("%+v %q", e.Fields, e.Message)
+	}
+}
+
+func TestAlarmWebhookNetwork(t *testing.T) {
+	e := pw(t, alarmLine(`{"alarm":{"name":"WAN Failover","triggers":[{"key":"wan_failover"}]},"timestamp":1729194906000}`))
+	if e.Category != CatWAN || e.EventType != "wan_failover" {
+		t.Fatalf("%+v", e)
+	}
+	e = pw(t, alarmLine(`{"name":"AP offline"}`))
+	if e.Category != CatDevice || e.Message != "Alarm: AP offline" {
+		t.Fatalf("%+v", e)
+	}
+	e = pw(t, alarmLine(`not json`))
+	if e.Category != CatSystem || e.App != AlarmApp {
+		t.Fatalf("%+v", e)
+	}
+}
+
+func TestCleanAlarmJSON(t *testing.T) {
+	v := map[string]any{"alarm": map[string]any{"name": "x", "thumbnail": "data:image/jpeg;base64,AAAA"}, "list": []any{map[string]any{"img": "data:x"}}}
+	CleanAlarmJSON(v)
+	if _, ok := v["alarm"].(map[string]any)["thumbnail"]; ok {
+		t.Fatal("thumbnail kept")
+	}
+	if len(v["list"].([]any)[0].(map[string]any)) != 0 {
+		t.Fatal("nested image kept")
+	}
+}
