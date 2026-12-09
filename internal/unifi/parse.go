@@ -17,14 +17,10 @@ import (
 // wrong timezone) are common, so beyond this we trust the receive time.
 var MaxClockSkew = 2 * time.Hour
 
-var (
-	// UniFi APs and switches send "<model>,<mac>,<firmware>" as the syslog
-	// hostname, e.g. "U7PG2,f09fc2aabbcc,v6.5.28.14491". Generic servers treat
-	// this as one opaque host and lose the model/MAC/firmware.
-	reDeviceHost = regexp.MustCompile(`^([A-Za-z0-9_\-\.]+),([0-9a-fA-F]{12}),(v?[0-9][^:\s]*):?$`)
-	reTag        = regexp.MustCompile(`^([A-Za-z0-9_\-\.\/\(\)#]+?)(?:\[(\d+)\])?:(?:\s|$)`)
-	reKernTS     = regexp.MustCompile(`^\[\s*\d+\.\d+\]\s*`)
-)
+// UniFi APs and switches send "<model>,<mac>,<firmware>" as the syslog
+// hostname, e.g. "U7PG2,f09fc2aabbcc,v6.5.28.14491". Generic servers treat
+// this as one opaque host and lose the model/MAC/firmware. The header
+// patterns are matched by the hand-written scanners in scan.go.
 
 // Parse decodes one syslog message. loc is the timezone used for RFC3164
 // timestamps, which carry no zone information.
@@ -198,7 +194,7 @@ func parse3164Header(e *Event, s string, received time.Time, loc *time.Location)
 		return ts, s
 	}
 	tok := s[:sp]
-	if reDeviceHost.MatchString(tok) {
+	if _, _, _, ok := matchDeviceHost(tok); ok {
 		setHost(e, tok)
 		s = s[sp+1:]
 	} else if !strings.HasSuffix(tok, ":") && !strings.Contains(tok, "[") && !strings.HasPrefix(tok, "CEF") {
@@ -209,22 +205,22 @@ func parse3164Header(e *Event, s string, received time.Time, loc *time.Location)
 	if strings.HasPrefix(s, "CEF:") {
 		return ts, s
 	}
-	if m := reTag.FindStringSubmatchIndex(s); m != nil {
-		e.App = s[m[2]:m[3]]
-		if m[4] >= 0 {
-			e.PID = s[m[4]:m[5]]
+	if app, pid, end, ok := matchTag(s); ok {
+		e.App = app
+		if pid != "" {
+			e.PID = pid
 		}
-		s = s[m[1]:]
+		s = s[end:]
 	}
 	return ts, s
 }
 
 func setHost(e *Event, h string) {
-	if m := reDeviceHost.FindStringSubmatch(h); m != nil {
-		e.DeviceModel = m[1]
-		e.DeviceMAC = formatMAC(m[2])
-		e.DeviceVersion = m[3]
-		e.Hostname = m[1]
+	if model, mac, version, ok := matchDeviceHost(h); ok {
+		e.DeviceModel = model
+		e.DeviceMAC = formatMAC(mac)
+		e.DeviceVersion = version
+		e.Hostname = model
 		return
 	}
 	e.Hostname = h
@@ -256,7 +252,7 @@ func classify(e *Event, webhook bool) {
 		app = "unifi"
 	}
 	if app == "kernel" {
-		msg = reKernTS.ReplaceAllString(msg, "")
+		msg = trimKernTS(msg)
 		e.Message = msg
 	}
 	switch {
@@ -293,7 +289,7 @@ func classify(e *Event, webhook bool) {
 		parseAccess(e, msg, nil)
 	case strings.Contains(msg, "EVT_"):
 		parseControllerEvent(e, msg)
-	case isSwitchApp(app) || reLink.MatchString(msg):
+	case isSwitchApp(app) || mayHaveLink(msg) && reLink.MatchString(msg):
 		parseSwitch(e, msg)
 	case isDeviceApp(app):
 		e.Category = CatDevice
@@ -332,15 +328,22 @@ func isDeviceApp(app string) bool {
 
 // ---------------------------------------------------------------- firewall
 
-var reFWTag = regexp.MustCompile(`\[([^\[\]\s]+)\]\s*(?:DESCR=|IN=)`)
+// fwExtra are the iptables keys kept as fields, with their field names.
+var fwExtra = [...][2]string{{"LEN", "len"}, {"TTL", "ttl"}, {"ID", "id"}, {"TOS", "tos"}, {"WINDOW", "window"}, {"TYPE", "type"}, {"CODE", "code"}, {"MARK", "mark"}}
 
 func parseFirewall(e *Event, msg string) {
 	e.Category = CatFirewall
 	e.EventType = "packet"
+	if e.Fields == nil {
+		// Firewall lines carry a dozen fields, and enrichment adds up to
+		// ten more (names, GeoIP); size the map once instead of growing it.
+		e.Fields = make(map[string]string, 24)
+	}
 	kvStart := strings.Index(msg, "IN=")
-	if m := reFWTag.FindStringSubmatchIndex(msg); m != nil {
-		tag := msg[m[2]:m[3]]
-		kvStart = m[3] + 1
+	// The tag is the leftmost "[...]" followed by DESCR= or IN=.
+	if ts, te, ok := findFWTag(msg); ok {
+		tag := msg[ts:te]
+		kvStart = te + 1
 		e.set("rule_tag", tag)
 		e.Rule = tag
 		chain, action, id := splitRuleTag(tag)
@@ -348,28 +351,32 @@ func parseFirewall(e *Event, msg string) {
 		e.set("rule_id", id)
 		e.Action = action
 	}
-	kv := parseKV(msg[kvStart:])
-	e.InIf = kv["IN"]
-	e.OutIf = kv["OUT"]
-	e.SrcIP = kv["SRC"]
-	e.DstIP = kv["DST"]
-	e.Proto = strings.ToLower(kv["PROTO"])
-	e.SrcPort = atou16(kv["SPT"])
-	e.DstPort = atou16(kv["DPT"])
-	if d := kv["DESCR"]; d != "" {
+	var buf [32]kvPair
+	kv, flags := scanKV(buf[:0], msg[kvStart:])
+	e.InIf = kv.get("IN")
+	e.OutIf = kv.get("OUT")
+	e.SrcIP = kv.get("SRC")
+	e.DstIP = kv.get("DST")
+	e.Proto = strings.ToLower(kv.get("PROTO"))
+	e.SrcPort = atou16(kv.get("SPT"))
+	e.DstPort = atou16(kv.get("DPT"))
+	if d := kv.get("DESCR"); d != "" {
 		e.Rule = d
 		e.set("rule_name", d)
 	}
-	if mac := kv["MAC"]; len(mac) >= 35 {
+	if mac := kv.get("MAC"); len(mac) >= 35 {
 		// dst(6):src(6):ethertype(2)
 		e.set("dst_mac", mac[0:17])
 		e.ClientMAC = mac[18:35]
 	}
-	for _, k := range []string{"LEN", "TTL", "ID", "TOS", "WINDOW", "TYPE", "CODE", "MARK"} {
-		e.set(strings.ToLower(k), kv[k])
+	for _, k := range fwExtra {
+		e.set(k[1], kv.get(k[0]))
 	}
-	if f := kv["_flags"]; f != "" {
-		e.set("flags", f)
+	if flags == "" {
+		flags = kv.get("_flags")
+	}
+	if flags != "" {
+		e.set("flags", flags)
 	}
 	switch e.InIf {
 	case "":
@@ -398,7 +405,7 @@ func describeFirewall(e *Event) string {
 	if e.InIf != "" || e.OutIf != "" {
 		b.WriteString(" (" + e.InIf + " -> " + e.OutIf + ")")
 	}
-	return strings.Join(strings.Fields(b.String()), " ")
+	return normalizeSpace(b.String())
 }
 
 // splitRuleTag decodes UniFi iptables log prefixes such as
@@ -431,11 +438,28 @@ func fwAction(s string) string {
 	return ""
 }
 
-// parseKV parses iptables-style KEY=VALUE pairs; values may be quoted.
-// Bare words (TCP flags) are collected under "_flags".
-func parseKV(s string) map[string]string {
-	out := make(map[string]string, 24)
-	var flags []string
+type kvPair struct{ k, v string }
+
+type kvList []kvPair
+
+// get returns the first value for k, like a map that keeps the first.
+func (l kvList) get(k string) string {
+	for i := range l {
+		if l[i].k == k {
+			return l[i].v
+		}
+	}
+	return ""
+}
+
+// scanKV parses iptables-style KEY=VALUE pairs into dst; values may be
+// quoted. Bare words (TCP flags) are returned space separated. A firewall
+// line has about twenty pairs, so a linear list beats a map and dst can
+// live on the caller's stack.
+func scanKV(dst []kvPair, s string) (kvList, string) {
+	out := kvList(dst)
+	var flags string
+	var fb []byte // only for more than one flag
 	i := 0
 	for i < len(s) {
 		for i < len(s) && s[i] == ' ' {
@@ -451,7 +475,14 @@ func parseKV(s string) map[string]string {
 		key := s[i:j]
 		if j >= len(s) || s[j] == ' ' {
 			if key != "" {
-				flags = append(flags, key)
+				switch {
+				case flags == "":
+					flags = key
+				case fb == nil:
+					fb = append(append(append(make([]byte, 0, 32), flags...), ' '), key...)
+				default:
+					fb = append(append(fb, ' '), key...)
+				}
 			}
 			i = j
 			continue
@@ -475,15 +506,13 @@ func parseKV(s string) map[string]string {
 			val = s[j:k]
 			j = k
 		}
-		if _, dup := out[key]; !dup {
-			out[key] = val
-		}
+		out = append(out, kvPair{key, val})
 		i = j
 	}
-	if len(flags) > 0 {
-		out["_flags"] = strings.Join(flags, " ")
+	if fb != nil {
+		flags = string(fb)
 	}
-	return out
+	return out, flags
 }
 
 func atou16(s string) uint16 {
@@ -495,8 +524,6 @@ func atou16(s string) uint16 {
 }
 
 // ---------------------------------------------------------------- CEF
-
-var reCEFKey = regexp.MustCompile(`(?:^|\s)([A-Za-z0-9_\.]+)=`)
 
 // parseCEF handles UniFi Network's "SIEM integration" output (Network 9+).
 func parseCEF(e *Event, msg string) {
@@ -517,6 +544,9 @@ func parseCEF(e *Event, msg string) {
 	ext := map[string]string{}
 	if len(hdr) == 8 {
 		ext = parseCEFExt(hdr[7])
+	}
+	if e.Fields == nil {
+		e.Fields = make(map[string]string, len(ext)+8)
 	}
 	for k, v := range ext {
 		e.set(k, v)
@@ -616,56 +646,108 @@ func parseCEFTime(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// splitCEF splits the CEF header on unescaped '|' into at most n parts;
+// the last part is returned as is. Fields without escapes are substrings.
 func splitCEF(s string, n int) []string {
-	var out []string
-	var cur strings.Builder
+	out := make([]string, 0, n)
+	start := 0
+	var cur []byte
+	unescaped := false // cur holds the current field
 	esc := false
 	for i := 0; i < len(s); i++ {
-		c := s[i]
 		if len(out) == n-1 {
-			out = append(out, s[i:])
-			return out
+			return append(out, s[i:])
 		}
+		c := s[i]
 		switch {
 		case esc:
-			cur.WriteByte(c)
+			cur = append(cur, c)
 			esc = false
 		case c == '\\':
+			if !unescaped {
+				cur = append(cur[:0], s[start:i]...)
+				unescaped = true
+			}
 			esc = true
 		case c == '|':
-			out = append(out, cur.String())
-			cur.Reset()
+			if unescaped {
+				out = append(out, string(cur))
+			} else {
+				out = append(out, s[start:i])
+			}
+			unescaped = false
+			start = i + 1
 		default:
-			cur.WriteByte(c)
+			if unescaped {
+				cur = append(cur, c)
+			}
 		}
 	}
-	out = append(out, cur.String())
-	return out
+	if unescaped {
+		return append(out, string(cur))
+	}
+	return append(out, s[start:])
+}
+
+var cefUnescape = strings.NewReplacer(`\=`, "=", `\\`, `\`, `\n`, "\n", `\r`, "")
+
+func isCEFKeyChar(c byte) bool { return isAlnum(c) || c == '_' || c == '.' }
+
+// cefKey is one match of (?:^|\s)([A-Za-z0-9_\.]+)=: the match start and
+// the key bounds.
+type cefKey struct{ start, ks, ke int }
+
+// cefKeys finds the extension keys like reCEFKey.FindAllStringSubmatchIndex.
+// An escaped "\=" never ends a key, as '\\' is not a key character.
+func cefKeys(dst []cefKey, s string) []cefKey {
+	for pos := 0; pos < len(s); {
+		found := false
+		for st := pos; st < len(s); st++ {
+			ks := -1
+			if st == 0 && isCEFKeyChar(s[0]) {
+				ks = 0
+			} else if isSpaceRE(s[st]) {
+				ks = st + 1
+			} else {
+				continue
+			}
+			ke := ks
+			for ke < len(s) && isCEFKeyChar(s[ke]) {
+				ke++
+			}
+			if ke == ks || ke >= len(s) || s[ke] != '=' {
+				continue
+			}
+			dst = append(dst, cefKey{st, ks, ke})
+			pos = ke + 1
+			found = true
+			break
+		}
+		if !found {
+			break
+		}
+	}
+	return dst
 }
 
 func parseCEFExt(s string) map[string]string {
-	out := map[string]string{}
-	idx := reCEFKey.FindAllStringSubmatchIndex(s, -1)
-	// Ignore matches preceded by a backslash (escaped '=' inside a value).
-	var keys [][]int
-	for _, m := range idx {
-		if m[3] < len(s) && m[3] > 0 && s[m[3]-1] == '\\' {
-			continue
-		}
-		keys = append(keys, m)
-	}
+	var buf [48]cefKey
+	keys := cefKeys(buf[:0], s)
+	out := make(map[string]string, len(keys))
 	for i, m := range keys {
-		key := s[m[2]:m[3]]
-		start := m[3] + 1
+		key := s[m.ks:m.ke]
+		start := m.ke + 1
 		end := len(s)
 		if i+1 < len(keys) {
-			end = keys[i+1][0]
+			end = keys[i+1].start
 		}
 		if start > end {
 			continue
 		}
 		v := strings.TrimSpace(s[start:end])
-		v = strings.NewReplacer(`\=`, "=", `\\`, `\`, `\n`, "\n", `\r`, "").Replace(v)
+		if strings.IndexByte(v, '\\') >= 0 {
+			v = cefUnescape.Replace(v)
+		}
 		out[key] = v
 	}
 	return out
@@ -1062,6 +1144,23 @@ func parseAuth(e *Event, msg string) {
 }
 
 var reLink = regexp.MustCompile(`(?i)\blink (up|down)\b[^0-9]*([0-9][0-9/\.]*)?`)
+
+// mayHaveLink is a cheap pre-check for reLink, which runs on every
+// message no other parser claimed. Non-ASCII text goes to the regexp, as
+// (?i) also folds e.g. the Kelvin sign to 'k'.
+func mayHaveLink(msg string) bool {
+	for i := 0; i < len(msg); i++ {
+		if msg[i] >= 0x80 {
+			return true
+		}
+	}
+	for i := 0; i+5 <= len(msg); i++ {
+		if (msg[i]|0x20) == 'l' && (msg[i+1]|0x20) == 'i' && (msg[i+2]|0x20) == 'n' && (msg[i+3]|0x20) == 'k' && msg[i+4] == ' ' {
+			return true
+		}
+	}
+	return false
+}
 
 func parseSwitch(e *Event, msg string) {
 	e.Category = CatSwitch

@@ -271,6 +271,10 @@ func (u *Updater) Apply(ctx context.Context, channel string, restart func()) err
 	if assetURL == "" {
 		return u.fail(fmt.Errorf("release %s does not contain %s", r.Tag, AssetName()))
 	}
+	// Never install an unverified download.
+	if sumURL == "" {
+		return u.fail(fmt.Errorf("release %s has no checksums.txt", r.Tag))
+	}
 	exe, err := u.exe()
 	if err != nil {
 		return u.fail(err)
@@ -289,15 +293,13 @@ func (u *Updater) Apply(ctx context.Context, channel string, restart func()) err
 		return u.fail(err)
 	}
 	tmp.Close()
-	if sumURL != "" {
-		u.setState("verifying checksum")
-		want, err := u.checksum(ctx, sumURL, AssetName())
-		if err != nil {
-			return u.fail(err)
-		}
-		if got := hex.EncodeToString(h.Sum(nil)); got != want {
-			return u.fail(fmt.Errorf("checksum mismatch (%s != %s)", got, want))
-		}
+	u.setState("verifying checksum")
+	want, err := u.checksum(ctx, sumURL, AssetName())
+	if err != nil {
+		return u.fail(err)
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != want {
+		return u.fail(fmt.Errorf("checksum mismatch (%s != %s)", got, want))
 	}
 	u.setState("installing")
 	newBin := exe + ".new"

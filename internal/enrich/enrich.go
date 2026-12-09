@@ -134,27 +134,36 @@ func (x *Enricher) Apply(e *unifi.Event) {
 	}
 	x.mu.RUnlock()
 	if x.Geo.Active() {
-		geo(e, x.Geo, e.SrcIP, "src")
-		geo(e, x.Geo, e.DstIP, "dst")
+		geo(e, x.Geo, e.SrcIP, &srcGeoKeys)
+		geo(e, x.Geo, e.DstIP, &dstGeoKeys)
 	}
 }
 
-func geo(e *unifi.Event, g *geoip.Manager, ip, prefix string) {
+// geoKeys are the field names for one side; constant, so a lookup does not
+// build them for every message.
+type geoKeys struct{ country, asn, org string }
+
+var (
+	srcGeoKeys = geoKeys{"src_country", "src_asn", "src_as_org"}
+	dstGeoKeys = geoKeys{"dst_country", "dst_asn", "dst_as_org"}
+)
+
+func geo(e *unifi.Event, g *geoip.Manager, ip string, k *geoKeys) {
 	if ip == "" {
 		return
 	}
 	a, err := netip.ParseAddr(ip)
-	if err != nil {
+	if err != nil || !geoip.Public(a) {
 		return
 	}
 	info := g.Lookup(a)
 	if info.Country != "" {
-		e.SetField(prefix+"_country", info.Country)
+		e.SetField(k.country, info.Country)
 	}
 	if info.ASN != 0 {
-		e.SetField(prefix+"_asn", strconv.FormatUint(uint64(info.ASN), 10))
+		e.SetField(k.asn, strconv.FormatUint(uint64(info.ASN), 10))
 		if info.Org != "" {
-			e.SetField(prefix+"_as_org", info.Org)
+			e.SetField(k.org, info.Org)
 		}
 	}
 }

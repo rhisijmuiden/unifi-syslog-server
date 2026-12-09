@@ -18,6 +18,11 @@ const DefaultPath = "/etc/unify-syslog/config.yaml"
 
 type Config struct {
 	HTTPListen string `yaml:"http_listen"`
+	// TrustedProxies are reverse proxies (CIDRs or addresses) whose
+	// X-Forwarded-For / X-Real-IP headers are believed. Loopback is always
+	// trusted. Headers from any other peer are ignored, so clients cannot
+	// spoof their address to dodge login rate limits or forge audit IPs.
+	TrustedProxies []string `yaml:"trusted_proxies,omitempty"`
 	// TLSCert and TLSKey replace the self-signed certificate the web port
 	// also serves HTTPS with (used by remote probes).
 	TLSCert    string     `yaml:"tls_cert"`

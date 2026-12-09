@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -106,7 +107,11 @@ func (s *Server) Run(ctx context.Context) error {
 }
 
 func (s *Server) emit(data []byte, ip string) {
-	msg := Message{Data: data, SourceIP: ip, Received: time.Now()}
+	s.emitAt(data, ip, time.Now())
+}
+
+func (s *Server) emitAt(data []byte, ip string, now time.Time) {
+	msg := Message{Data: data, SourceIP: ip, Received: now}
 	select {
 	case s.Out <- msg:
 	default:
@@ -129,6 +134,7 @@ func (s *Server) serveUDP(uc *net.UDPConn) error {
 	for i := range ms {
 		ms[i].Buffers = [][]byte{make([]byte, maxMsg)}
 	}
+	var ips ipCache
 	for {
 		n, err := br.ReadBatch(ms, 0)
 		if err != nil {
@@ -140,23 +146,30 @@ func (s *Server) serveUDP(uc *net.UDPConn) error {
 			continue
 		}
 		s.Stats.UDPPackets.Add(uint64(n))
+		// One receive time per batch: the datagrams arrived together.
+		now := time.Now()
 		for i := range ms[:n] {
 			m := &ms[i]
 			if m.Addr == nil {
 				continue
 			}
-			ip := addrIP(m.Addr)
+			ip := ips.lookup(m.Addr)
 			if !s.Filter.Allow(ip, "udp") {
 				continue
 			}
 			data := make([]byte, m.N)
 			copy(data, m.Buffers[0][:m.N])
-			s.emit(data, ip)
+			s.emitAt(data, ip, now)
 		}
 	}
 }
 
+// maxTCPConns caps concurrent syslog TCP connections, so a single host
+// cannot exhaust memory or file descriptors by opening connections.
+const maxTCPConns = 2048
+
 func (s *Server) serveTCP(ctx context.Context, ln net.Listener) error {
+	sem := make(chan struct{}, maxTCPConns)
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -171,7 +184,17 @@ func (s *Server) serveTCP(ctx context.Context, ln net.Listener) error {
 			c.Close()
 			continue
 		}
-		go s.handleTCP(ctx, c)
+		select {
+		case sem <- struct{}{}:
+		default:
+			s.Log.Warn("tcp connection limit reached, refusing", "peer", addrIP(c.RemoteAddr()), "limit", maxTCPConns)
+			c.Close()
+			continue
+		}
+		go func() {
+			defer func() { <-sem }()
+			s.handleTCP(ctx, c)
+		}()
 	}
 }
 
@@ -198,32 +221,85 @@ func (s *Server) handleTCP(ctx context.Context, c net.Conn) {
 }
 
 // readFrame reads one message using octet counting ("123 <PRI>...") when
-// the frame starts with a digit, else LF-terminated framing.
+// the frame starts with a digit, else LF-terminated framing. A frame keeps
+// at most maxMsg bytes: the rest of an oversized line is read and dropped,
+// so a sender that never sends a delimiter cannot grow memory unbounded.
 func readFrame(r *bufio.Reader) ([]byte, error) {
 	b, err := r.Peek(1)
 	if err != nil {
 		return nil, err
 	}
 	if b[0] >= '1' && b[0] <= '9' {
-		lenStr, err := r.ReadString(' ')
+		lenB, err := readUntil(r, ' ', maxMsg)
 		if err != nil {
 			return nil, err
 		}
-		n, err := strconv.Atoi(lenStr[:len(lenStr)-1])
+		n, err := strconv.Atoi(string(lenB[:len(lenB)-1]))
 		if err != nil || n <= 0 || n > maxMsg {
 			// Not octet counted after all: treat the digits as message start.
-			rest, err2 := r.ReadBytes('\n')
-			return append([]byte(lenStr), rest...), err2
+			rest, err2 := readUntil(r, '\n', maxMsg-min(len(lenB), maxMsg))
+			return append(lenB, rest...), err2
 		}
 		buf := make([]byte, n)
 		_, err = io.ReadFull(r, buf)
 		return buf, err
 	}
-	line, err := r.ReadBytes('\n')
-	if len(line) > maxMsg {
-		line = line[:maxMsg]
+	return readUntil(r, '\n', maxMsg)
+}
+
+// readUntil reads through delim like ReadBytes, but keeps at most limit
+// bytes; the remainder up to and including delim is discarded.
+func readUntil(r *bufio.Reader, delim byte, limit int) ([]byte, error) {
+	var out []byte
+	for {
+		chunk, err := r.ReadSlice(delim)
+		if room := limit - len(out); room > 0 {
+			if out == nil && err != bufio.ErrBufferFull && len(chunk) <= room {
+				// The usual case: the whole frame was in the buffer.
+				return append([]byte(nil), chunk...), err
+			}
+			out = append(out, chunk[:min(len(chunk), room)]...)
+		}
+		if err != bufio.ErrBufferFull {
+			return out, err
+		}
 	}
-	return line, err
+}
+
+// ipCache remembers the text form of sender addresses, so the UDP reader
+// does not format the same few gateway addresses for every datagram. It is
+// used by one goroutine only and starts over once it holds maxCachedIPs.
+type ipCache struct {
+	m map[ipKey]string
+}
+
+// ipKey keeps 4- and 16-byte forms apart; both format the same way.
+type ipKey struct {
+	a  netip.Addr
+	v4 bool
+}
+
+const maxCachedIPs = 4096
+
+func (c *ipCache) lookup(a net.Addr) string {
+	u, ok := a.(*net.UDPAddr)
+	if !ok {
+		return addrIP(a)
+	}
+	ip, ok := netip.AddrFromSlice(u.IP)
+	if !ok {
+		return addrIP(a)
+	}
+	k := ipKey{ip, len(u.IP) == net.IPv4len}
+	if s, ok := c.m[k]; ok {
+		return s
+	}
+	if c.m == nil || len(c.m) >= maxCachedIPs {
+		c.m = make(map[ipKey]string, 64)
+	}
+	s := u.IP.String()
+	c.m[k] = s
+	return s
 }
 
 func addrIP(a net.Addr) string {
