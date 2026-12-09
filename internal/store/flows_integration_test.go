@@ -54,7 +54,7 @@ func TestFlowsAndDeviceStatsClickHouse(t *testing.T) {
 	if err != nil || len(latest) != 1 || latest[0].CPU != 20 || latest[0].TxBps != 1000 {
 		t.Fatalf("%v %+v", err, latest)
 	}
-	h, err := l.DeviceStatHistory(ctx, "AA:BB:CC:00:00:01", now.Add(-time.Hour), now)
+	h, err := l.DeviceStatHistory(ctx, "AA:BB:CC:00:00:01", nil, now.Add(-time.Hour), now)
 	if err != nil || len(h) == 0 {
 		t.Fatalf("%v %+v", err, h)
 	}

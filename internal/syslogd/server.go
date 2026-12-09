@@ -26,7 +26,13 @@ type Message struct {
 	// Probe and Site are set for messages relayed by a remote probe.
 	Probe string
 	Site  string
+	// Origin is OriginWebhook for messages the server built from an
+	// authenticated webhook call; empty for syslog received on the wire.
+	Origin string
 }
+
+// OriginWebhook marks a Message that came from the UniFi webhook endpoint.
+const OriginWebhook = "webhook"
 
 type Stats struct {
 	UDPPackets atomic.Uint64

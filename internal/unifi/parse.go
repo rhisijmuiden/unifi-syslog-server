@@ -29,6 +29,18 @@ var (
 // Parse decodes one syslog message. loc is the timezone used for RFC3164
 // timestamps, which carry no zone information.
 func Parse(raw []byte, sourceIP string, received time.Time, loc *time.Location) *Event {
+	return parse(raw, sourceIP, received, loc, false)
+}
+
+// ParseWebhook decodes a message that the server built itself from an
+// Alarm Manager webhook call. Only these messages are read as alarms:
+// plain syslog that claims the same app name is parsed like any other line,
+// so a spoofed UDP packet cannot pose as a UniFi alarm.
+func ParseWebhook(raw []byte, sourceIP string, received time.Time) *Event {
+	return parse(raw, sourceIP, received, time.UTC, true)
+}
+
+func parse(raw []byte, sourceIP string, received time.Time, loc *time.Location, webhook bool) *Event {
 	raw = bytes.TrimRight(raw, "\r\n\x00 ")
 	e := &Event{Received: received.UTC(), SourceIP: sourceIP, Raw: string(raw), Facility: 1, Severity: 5}
 	s := e.Raw
@@ -58,7 +70,7 @@ func Parse(raw []byte, sourceIP string, received time.Time, loc *time.Location) 
 	}
 	e.TS = ts.UTC()
 	e.Message = strings.TrimSpace(s)
-	classify(e)
+	classify(e, webhook)
 	if e.Category == "" {
 		e.Category = CatSystem
 	}
@@ -233,7 +245,7 @@ func formatMAC(hex12 string) string {
 	return b.String()
 }
 
-func classify(e *Event) {
+func classify(e *Event, webhook bool) {
 	msg := e.Message
 	app := strings.ToLower(e.App)
 	// The kernel ring buffer prefixes a monotonic timestamp: "[ 1234.567] ..."
@@ -248,7 +260,7 @@ func classify(e *Event) {
 		e.Message = msg
 	}
 	switch {
-	case app == AlarmApp:
+	case webhook && app == AlarmApp:
 		parseAlarmWebhook(e, msg)
 	case strings.HasPrefix(msg, "CEF:"):
 		parseCEF(e, msg)

@@ -16,6 +16,7 @@ A central syslog server built specifically for UniFi. All UniFi sites send their
 - **UniFi parser**: device name `model,mac,version`, iptables rule tags (`WAN_IN-D-3001`, `DESCR="..."`), CEF from UniFi Network SIEM, hostapd/stahtd, dnsmasq/kea DHCP and switch DHCP snooping, DNS and CoreDNS ad-block hits, Suricata IPS, WireGuard/OpenVPN/IPsec, SSH logins, switch ports and `EVT_*` controller codes. UniFi Protect (cameras, smart detections, doorbells), UniFi Access (doors, granted and denied access) and UniFi OS system events (CEF) get their own categories.
 - **UniFi Network API**: connect one or more consoles with an API key. Client and device names are attached to log lines, so you see "Alex's iPhone" and "AP Attic" instead of MAC addresses. Without a controller, names are learnt from DHCP logs. All known names are listed under **Clients**.
 - **GeoIP**: country and AS number (provider) of external IP addresses from DB-IP Lite (no account) or MaxMind GeoLite2, updated automatically, with a world map on the dashboards.
+- **More than syslog**: [traffic flows](#extra-unifi-data-sources) over NetFlow/IPFIX (who talks to whom, how much), CPU, memory and uplink health of every UniFi device through the API, and UniFi Alarm Manager alarms through a webhook.
 - **Live attack map**: blocked inbound traffic and IPS threats fly as arrows from the source country to your firewall, with live counters, top countries, targeted services and a live feed. Built to run [fullscreen on a wall display](#live-attack-map).
 - **Storage**: ClickHouse (columnar storage, compression, billions of rows), daily partitions and a configurable retention period, also [per category](#retention-per-category) (for example Wi-Fi 30 days and IPS a year). Metadata in SQLite. ClickHouse can run on the same machine, on a [separate server or a cluster](#scale-and-reliability), with older logs on cheap S3 storage.
 
@@ -82,6 +83,19 @@ Alert rules live under **Configuration → Alerts**. Each rule is a search plus 
 | | |
 |---|---|
 | ![Alert rules](docs/screenshots/alerts-rules.png)<br>**Alert rules** with their condition, schedule and channels. | ![Editing an alert rule](docs/screenshots/alerts-edit.png)<br>**A rule** that counts destination ports per source IP, with the result of *Test now*. |
+
+## Extra UniFi data sources
+
+Under **Settings → UniFi data sources** the server receives more than syslog. Details and setup: [docs/DATA-SOURCES.md](docs/DATA-SOURCES.md).
+
+- **Traffic flows (NetFlow / IPFIX)** on UDP 2055: every connection through the gateway, allowed or blocked, with bytes, packets, client names, direction, and country of the remote side. The **Traffic flows** page shows throughput and the top clients, destinations, services and countries. In UniFi: *Settings → CyberSecure → Traffic Logging → NetFlow (IPFIX)*.
+- **Device statistics**: CPU, memory, load, uptime, uplink throughput and Wi-Fi retries of every device from the UniFi Network API, as a *Health* column with 24-hour charts on **Devices** and as Prometheus metrics.
+- **Alarm Manager webhook**: a secret URL for UniFi Alarm Manager (Network, Protect, Access); every alarm becomes a searchable log line that can trigger alerts and be forwarded.
+- **Network 10/11 SIEM fields**: client, zones, domain, risk and bytes of CEF firewall events, plus new **WAN / Internet** and **Power / PoE** categories.
+
+| ![Traffic flows](docs/screenshots/flows.png)<br>**Traffic flows** from a UniFi gateway. | ![UniFi data sources](docs/screenshots/data-sources.png)<br>**UniFi data sources** settings with collector status. |
+|---|---|
+| ![Device health](docs/screenshots/devices-health.png)<br>**Health** column on Devices. | ![Device health history](docs/screenshots/device-health.png)<br>**24-hour history** of one device. |
 
 ## Live attack map
 

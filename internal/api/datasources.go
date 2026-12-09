@@ -166,7 +166,7 @@ func (s *Server) unifiWebhook(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	line := "<12>1 " + now.UTC().Format(time.RFC3339Nano) + " - " + unifi.AlarmApp + " - - - " + string(b)
 	select {
-	case s.Ingest <- syslogd.Message{Data: []byte(line), SourceIP: clientIP(r), Received: now}:
+	case s.Ingest <- syslogd.Message{Data: []byte(line), SourceIP: clientIP(r), Received: now, Origin: syslogd.OriginWebhook}:
 		s.webhooks.Add(1)
 		jsonOut(w, map[string]any{"ok": true})
 	default:
@@ -252,19 +252,15 @@ func (s *Server) deviceStatHistory(w http.ResponseWriter, r *http.Request) {
 	if from.IsZero() || from.After(to) {
 		from = to.Add(-24 * time.Hour)
 	}
-	h, err := s.Logs.DeviceStatHistory(r.Context(), mac, from, to)
+	h, err := s.Logs.DeviceStatHistory(r.Context(), mac, user(r).ScopeSites(nil), from, to)
 	if err != nil {
 		jerr(w, 500, err.Error())
 		return
 	}
-	u := user(r)
-	out := h[:0]
-	for _, x := range h {
-		if u.SiteAllowed(x.Site) {
-			out = append(out, x)
-		}
+	if h == nil {
+		h = []store.DeviceStat{}
 	}
-	jsonOut(w, map[string]any{"samples": out})
+	jsonOut(w, map[string]any{"samples": h})
 }
 
 func (s *Server) latestDeviceStats(ctx context.Context) ([]store.DeviceStat, error) {

@@ -20,7 +20,7 @@ interface View extends Settings {
   webhooks_received: number
   netflow_status?: {
     enabled: boolean; listening: boolean; port: number; error?: string; packets: number; flows: number; inserted: number; errors: number; dropped: number
-    rejected: number; insert_errors: number; templates: number; missing_template: number; last_error?: string; exporters: Exporter[]
+    rejected: number; insert_errors: number; templates: number; missing_template: number; rejected_templates: number; allowlist: boolean; last_error?: string; exporters: Exporter[]
   }
   device_stats_status?: { enabled: boolean; last_run: string; devices: number; inserted: number; errors: Record<string, string> }
 }
@@ -107,6 +107,13 @@ export default function DataSources() {
                   <Num label={t('Dropped (queue full)')} value={nf.dropped} bad />
                   <Num label={t('Rejected (allowlist)')} value={nf.rejected} bad />
                 </div>
+                {nf.rejected_templates > 0 && <Num label={t('Templates refused (table full)')} value={nf.rejected_templates} bad />}
+                {nf.enabled && !nf.allowlist && (
+                  <p className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-600 dark:text-amber-400">
+                    <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                    <span>{t('Anyone who can reach this UDP port can send flows. Turn on the source allowlist so only your UniFi gateways are accepted.')} <Link to="/allowlist" className="underline">{t('Source allowlist')}</Link></span>
+                  </p>
+                )}
                 {nf.last_error && <p className="text-xs text-red-500">{nf.last_error}</p>}
                 {nf.exporters.length > 0 && (
                   <table className="w-full text-sm">
@@ -150,7 +157,7 @@ export default function DataSources() {
                   <State ok={ds.enabled && !zero(ds.last_run) && !Object.keys(ds.errors).length} warn={ds.enabled && Object.keys(ds.errors).length > 0}
                     label={!ds.enabled ? t('Off') : zero(ds.last_run) ? t('Waiting for the first poll') : t('{n} devices, {ago}', { n: ds.devices, ago: fmtAgo(ds.last_run) })} />
                   {Object.entries(ds.errors).map(([c, e]) => <p key={c} className="text-xs text-red-500">{c}: {e}</p>)}
-                  {ds.enabled && <Link to="/devices" className="inline-flex text-indigo-500 hover:underline">{t('See them on Devices')} →</Link>}
+                  {ds.enabled && <Link to="/devices" className="flex w-fit text-indigo-500 hover:underline">{t('See them on Devices')} →</Link>}
                 </div>
               )}
             </div>

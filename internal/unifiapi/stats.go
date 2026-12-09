@@ -80,6 +80,8 @@ func (c *Client) DeviceStatistics(ctx context.Context) ([]DeviceSample, error) {
 	for _, site := range sites {
 		devs, err := list[Device](ctx, c, prefix, "sites/"+url.PathEscape(site.ID)+"/devices")
 		if err != nil {
+			// Let the requests already started finish before returning.
+			wg.Wait()
 			return nil, err
 		}
 		for _, d := range devs {

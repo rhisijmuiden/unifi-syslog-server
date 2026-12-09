@@ -47,7 +47,10 @@ func TestUniFiWebhook(t *testing.T) {
 	if strings.Contains(string(m.Data), "thumbnail") {
 		t.Fatalf("thumbnail kept: %s", m.Data)
 	}
-	e := unifi.Parse(m.Data, m.SourceIP, m.Received, nil)
+	if m.Origin != syslogd.OriginWebhook {
+		t.Fatalf("origin %q", m.Origin)
+	}
+	e := unifi.ParseWebhook(m.Data, m.SourceIP, m.Received)
 	if e.Category != unifi.CatProtect || e.EventType != "vehicle_detected" || e.Fields["alarm"] != "Garage" {
 		t.Fatalf("%+v", e)
 	}
@@ -55,7 +58,7 @@ func TestUniFiWebhook(t *testing.T) {
 	if w := call(h, "", "GET", "/api/webhooks/unifi/"+v.Webhook.Token+"?name=Door+open", "", nil); w.Code != 200 {
 		t.Fatalf("get webhook: %d", w.Code)
 	}
-	if e := unifi.Parse((<-q).Data, "1.2.3.4", m.Received, nil); e.Fields["alarm"] != "Door open" {
+	if e := unifi.ParseWebhook((<-q).Data, "1.2.3.4", m.Received); e.Fields["alarm"] != "Door open" {
 		t.Fatalf("%+v", e.Fields)
 	}
 

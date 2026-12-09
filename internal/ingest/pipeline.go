@@ -108,7 +108,12 @@ func (p *Pipeline) parseLoop(ctx context.Context, out chan<- *unifi.Event) {
 			return
 		case m := <-p.In:
 			loc := p.Location()
-			e := unifi.Parse(m.Data, m.SourceIP, m.Received, loc)
+			var e *unifi.Event
+			if m.Origin == syslogd.OriginWebhook {
+				e = unifi.ParseWebhook(m.Data, m.SourceIP, m.Received)
+			} else {
+				e = unifi.Parse(m.Data, m.SourceIP, m.Received, loc)
+			}
 			p.rangesMu.RLock()
 			key := m.SourceIP
 			if m.Probe != "" {

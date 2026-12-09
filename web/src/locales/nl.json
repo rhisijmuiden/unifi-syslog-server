@@ -1801,5 +1801,7 @@
   "{n} flows": "{n} flows",
   "{n} packets": "{n} pakketten",
   "WAN / Internet": "WAN / Internet",
-  "Power / PoE": "Stroom / PoE"
+  "Power / PoE": "Stroom / PoE",
+  "Templates refused (table full)": "Templates geweigerd (tabel vol)",
+  "Anyone who can reach this UDP port can send flows. Turn on the source allowlist so only your UniFi gateways are accepted.": "Iedereen die deze UDP-poort kan bereiken kan flows sturen. Zet de bron-allowlist aan zodat alleen je UniFi-gateways worden geaccepteerd."
 }

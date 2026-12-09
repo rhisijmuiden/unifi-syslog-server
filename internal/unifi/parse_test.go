@@ -224,12 +224,26 @@ func TestCEFWANAndPower(t *testing.T) {
 	}
 }
 
+func pw(t *testing.T, raw string) *Event {
+	t.Helper()
+	return ParseWebhook([]byte(raw), "10.0.0.1", recv)
+}
+
+// TestAlarmSpoofedSyslog: a plain syslog line that claims the alarm app
+// name must not be read as a UniFi alarm.
+func TestAlarmSpoofedSyslog(t *testing.T) {
+	e := p(t, alarmLine(`{"alarm":{"name":"Fake","triggers":[{"key":"person"}]}}`))
+	if e.Fields["alarm"] != "" || e.Category == CatProtect || e.Action == "alert" {
+		t.Fatalf("spoofed syslog parsed as alarm: %+v", e)
+	}
+}
+
 func alarmLine(body string) string {
 	return `<12>1 2024-10-17T19:55:06Z - ` + AlarmApp + ` - - - ` + body
 }
 
 func TestAlarmWebhookProtect(t *testing.T) {
-	e := p(t, alarmLine(`{"alarm":{"name":"Front door person","sources":[{"device":"F4E2C6AABBCC","type":"include"}],"conditions":[{"condition":{"type":"is","source":"person"}}],"triggers":[{"key":"person","device":"F4E2C6AABBCC","eventId":"671234"}],"eventPath":"/protect/events/event/671234"},"timestamp":1729194906000}`))
+	e := pw(t, alarmLine(`{"alarm":{"name":"Front door person","sources":[{"device":"F4E2C6AABBCC","type":"include"}],"conditions":[{"condition":{"type":"is","source":"person"}}],"triggers":[{"key":"person","device":"F4E2C6AABBCC","eventId":"671234"}],"eventPath":"/protect/events/event/671234"},"timestamp":1729194906000}`))
 	if e.Category != CatProtect || e.EventType != "person_detected" || e.Action != "alert" || e.App != AlarmApp {
 		t.Fatalf("%+v", e)
 	}
@@ -239,15 +253,15 @@ func TestAlarmWebhookProtect(t *testing.T) {
 }
 
 func TestAlarmWebhookNetwork(t *testing.T) {
-	e := p(t, alarmLine(`{"alarm":{"name":"WAN Failover","triggers":[{"key":"wan_failover"}]},"timestamp":1729194906000}`))
+	e := pw(t, alarmLine(`{"alarm":{"name":"WAN Failover","triggers":[{"key":"wan_failover"}]},"timestamp":1729194906000}`))
 	if e.Category != CatWAN || e.EventType != "wan_failover" {
 		t.Fatalf("%+v", e)
 	}
-	e = p(t, alarmLine(`{"name":"AP offline"}`))
+	e = pw(t, alarmLine(`{"name":"AP offline"}`))
 	if e.Category != CatDevice || e.Message != "Alarm: AP offline" {
 		t.Fatalf("%+v", e)
 	}
-	e = p(t, alarmLine(`not json`))
+	e = pw(t, alarmLine(`not json`))
 	if e.Category != CatSystem || e.App != AlarmApp {
 		t.Fatalf("%+v", e)
 	}

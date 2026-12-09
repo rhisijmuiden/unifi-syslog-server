@@ -461,11 +461,18 @@ func (l *Logs) LatestDeviceStats(ctx context.Context, sites []string) ([]DeviceS
 }
 
 // DeviceStatHistory returns the samples of one device, averaged per step.
-func (l *Logs) DeviceStatHistory(ctx context.Context, mac string, from, to time.Time) ([]DeviceStat, error) {
+// DeviceStatHistory returns averaged samples of one device. sites limits
+// the result to those sites; empty means all.
+func (l *Logs) DeviceStatHistory(ctx context.Context, mac string, sites []string, from, to time.Time) ([]DeviceStat, error) {
 	step := max(60, BucketSeconds(from, to))
+	w, args := "device_mac = ? AND ts >= ? AND ts <= ?", []any{strings.ToLower(mac), from, to}
+	if len(sites) > 0 {
+		w += " AND site IN ?"
+		args = append(args, sites)
+	}
 	rows, err := l.Conn.Query(ctx, fmt.Sprintf(`SELECT toStartOfInterval(ts, INTERVAL %d SECOND) AS b, any(site), device_mac, any(device_name), any(model), max(uptime),
 		toFloat32(avg(cpu)), toFloat32(avg(mem)), toFloat32(avg(load1)), toFloat32(avg(load5)), toFloat32(avg(load15)), toUInt64(avg(tx_bps)), toUInt64(avg(rx_bps)), CAST(map(), 'Map(LowCardinality(String), Float32)')
-		FROM %s WHERE device_mac = ? AND ts >= ? AND ts <= ? GROUP BY b, device_mac ORDER BY b`, step, l.t("device_stats")), strings.ToLower(mac), from, to)
+		FROM %s WHERE %s GROUP BY b, device_mac ORDER BY b`, step, l.t("device_stats"), w), args...)
 	if err != nil {
 		return nil, err
 	}

@@ -1801,5 +1801,7 @@
   "{n} flows": "{n} flux",
   "{n} packets": "{n} paquets",
   "WAN / Internet": "WAN / Internet",
-  "Power / PoE": "Alimentation / PoE"
+  "Power / PoE": "Alimentation / PoE",
+  "Templates refused (table full)": "Modèles refusés (table pleine)",
+  "Anyone who can reach this UDP port can send flows. Turn on the source allowlist so only your UniFi gateways are accepted.": "Toute personne pouvant joindre ce port UDP peut envoyer des flux. Activez la liste d'autorisation des sources pour n'accepter que vos passerelles UniFi."
 }

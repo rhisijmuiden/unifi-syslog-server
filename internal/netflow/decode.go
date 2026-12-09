@@ -36,9 +36,14 @@ type Flow struct {
 // Limits against garbage or hostile packets: the collector listens on UDP,
 // so anyone who can reach the port can send templates.
 const (
-	maxTemplates      = 4096 // per decoder, over all exporters
-	maxTemplateFields = 128
-	maxRecordsPerSet  = 4096
+	maxTemplates            = 4096 // per decoder, over all exporters
+	maxTemplatesPerExporter = 256  // one noisy or hostile exporter cannot crowd out the rest
+	maxTemplateFields       = 128
+	maxRecordsPerSet        = 4096
+	// MaxFlowsPerPacket caps how many flow rows one datagram can produce.
+	// A 64 KiB packet with tiny records could otherwise expand into
+	// thousands of rows.
+	MaxFlowsPerPacket = 1024
 )
 
 var (
@@ -75,12 +80,16 @@ type Decoder struct {
 	// boot is the system init time an IPFIX exporter reported in options
 	// data (IE 160), per exporter and domain.
 	boot map[tmplKey]time.Time
+	// perExporter counts the templates of each exporter.
+	perExporter map[string]int
+	// RejectedTemplates counts templates refused because a table was full.
+	RejectedTemplates uint64
 	// MissingTemplate counts data sets that arrived before their template.
 	MissingTemplate uint64
 }
 
 func NewDecoder() *Decoder {
-	return &Decoder{templates: map[tmplKey]*template{}, sampling: map[tmplKey]uint32{}, boot: map[tmplKey]time.Time{}}
+	return &Decoder{templates: map[tmplKey]*template{}, sampling: map[tmplKey]uint32{}, boot: map[tmplKey]time.Time{}, perExporter: map[string]int{}}
 }
 
 // Templates returns how many templates are known.
@@ -107,6 +116,9 @@ func (d *Decoder) Decode(exporter string, b []byte, received time.Time) ([]Flow,
 		fl, err = d.decodeIPFIX(exporter, b)
 	default:
 		return nil, v, fmt.Errorf("%w %d", ErrVersion, v)
+	}
+	if len(fl) > MaxFlowsPerPacket {
+		fl = fl[:MaxFlowsPerPacket]
 	}
 	for i := range fl {
 		fixTimes(&fl[i], received)
@@ -219,6 +231,9 @@ func (d *Decoder) v9Templates(exporter string, domain uint32, b []byte) error {
 			fs[i] = field{id: binary.BigEndian.Uint16(b[i*4:]), length: binary.BigEndian.Uint16(b[i*4+2:])}
 		}
 		b = b[n*4:]
+		if tid < 256 { // reserved for flowset IDs
+			continue
+		}
 		d.putTemplate(tmplKey{exporter, 9, domain, tid}, fs, false)
 	}
 	return nil
@@ -243,7 +258,9 @@ func (d *Decoder) v9OptionTemplates(exporter string, domain uint32, b []byte) er
 			fs[i].enterprise = true
 		}
 		b = b[scopeLen+optLen:]
-		d.putTemplate(tmplKey{exporter, 9, domain, tid}, fs, true)
+		if tid >= 256 {
+			d.putTemplate(tmplKey{exporter, 9, domain, tid}, fs, true)
+		}
 		// Padding up to a 4 byte boundary ends the flowset.
 		if len(b) < 6 {
 			break
@@ -309,7 +326,10 @@ func (d *Decoder) ipfixTemplates(exporter string, domain uint32, b []byte, optio
 		key := tmplKey{exporter, 10, domain, tid}
 		if n == 0 { // template withdrawal
 			d.mu.Lock()
-			delete(d.templates, key)
+			if _, ok := d.templates[key]; ok {
+				delete(d.templates, key)
+				d.perExporter[exporter]--
+			}
 			d.mu.Unlock()
 			continue
 		}
@@ -360,18 +380,21 @@ func (d *Decoder) putTemplate(k tmplKey, fs []field, options bool) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if _, ok := d.templates[k]; !ok && len(d.templates) >= maxTemplates {
-		// Evict the template that was refreshed longest ago.
-		var oldest tmplKey
-		var t time.Time
-		for kk, v := range d.templates {
-			if t.IsZero() || v.seen.Before(t) {
-				oldest, t = kk, v.seen
-			}
-		}
-		delete(d.templates, oldest)
+	if _, ok := d.templates[k]; ok {
+		// Refresh: exporters resend their templates every few minutes.
+		// Replace the pointer; data sets may still read the old one.
+		d.templates[k] = &template{fields: fs, options: options, minLen: minLen, seen: time.Now()}
+		return
+	}
+	// New templates are refused once a table is full instead of evicting:
+	// eviction would let a flood of spoofed templates push out the real
+	// ones, and finding the oldest costs a scan per packet.
+	if len(d.templates) >= maxTemplates || d.perExporter[k.exporter] >= maxTemplatesPerExporter {
+		d.RejectedTemplates++
+		return
 	}
 	d.templates[k] = &template{fields: fs, options: options, minLen: minLen, seen: time.Now()}
+	d.perExporter[k.exporter]++
 }
 
 // ---------------------------------------------------------------- data
@@ -394,7 +417,7 @@ func (d *Decoder) dataSet(exporter string, version uint16, domain uint32, id uin
 	if t == nil {
 		return out
 	}
-	for n := 0; len(b) >= t.minLen && n < maxRecordsPerSet; n++ {
+	for n := 0; len(b) >= t.minLen && n < maxRecordsPerSet && len(out) < MaxFlowsPerPacket; n++ {
 		var used int
 		var ok bool
 		if t.options {

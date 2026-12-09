@@ -45,21 +45,27 @@ type Exporter struct {
 
 // Status is what the API reports about the collector.
 type Status struct {
-	Enabled         bool       `json:"enabled"`
-	Listening       bool       `json:"listening"`
-	Port            int        `json:"port"`
-	Error           string     `json:"error,omitempty"`
-	Packets         uint64     `json:"packets"`
-	Flows           uint64     `json:"flows"`
-	Inserted        uint64     `json:"inserted"`
-	Errors          uint64     `json:"errors"`
-	Dropped         uint64     `json:"dropped"`
-	Rejected        uint64     `json:"rejected"`
-	InsertErrors    uint64     `json:"insert_errors"`
-	Templates       int        `json:"templates"`
-	MissingTemplate uint64     `json:"missing_template"`
-	LastError       string     `json:"last_error,omitempty"`
-	Exporters       []Exporter `json:"exporters"`
+	Enabled         bool   `json:"enabled"`
+	Listening       bool   `json:"listening"`
+	Port            int    `json:"port"`
+	Error           string `json:"error,omitempty"`
+	Packets         uint64 `json:"packets"`
+	Flows           uint64 `json:"flows"`
+	Inserted        uint64 `json:"inserted"`
+	Errors          uint64 `json:"errors"`
+	Dropped         uint64 `json:"dropped"`
+	Rejected        uint64 `json:"rejected"`
+	InsertErrors    uint64 `json:"insert_errors"`
+	Templates       int    `json:"templates"`
+	MissingTemplate uint64 `json:"missing_template"`
+	// RejectedTemplates counts templates refused because the template
+	// table (or one exporter's share of it) was full.
+	RejectedTemplates uint64 `json:"rejected_templates"`
+	// Allowlist tells whether the source allowlist is on; without it anyone
+	// who can reach the port can send flows and templates.
+	Allowlist bool       `json:"allowlist"`
+	LastError string     `json:"last_error,omitempty"`
+	Exporters []Exporter `json:"exporters"`
 }
 
 // Collector listens for flow exports when NetFlow is enabled in the
@@ -382,7 +388,9 @@ func (c *Collector) Status() Status {
 	st.Templates = c.decoder.Templates()
 	c.decoder.mu.Lock()
 	st.MissingTemplate = c.decoder.MissingTemplate
+	st.RejectedTemplates = c.decoder.RejectedTemplates
 	c.decoder.mu.Unlock()
+	st.Allowlist = c.Filter.Enabled()
 	if v, ok := c.Stats.LastError.Load().(string); ok {
 		st.LastError = v
 	}

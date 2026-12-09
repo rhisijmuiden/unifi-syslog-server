@@ -182,3 +182,78 @@ func FuzzDecode(f *testing.F) {
 		NewDecoder().Decode("x", b, now)
 	})
 }
+
+// ipfixTemplateMsg builds an IPFIX message holding one template per id.
+func ipfixTemplateMsg(ids ...uint16) []byte {
+	set := []byte{0, 2, 0, 0}
+	for _, id := range ids {
+		set = binary.BigEndian.AppendUint16(set, id)
+		set = append(set, 0, 2, 0, 8, 0, 4, 0, 12, 0, 4) // sourceIPv4Address, destinationIPv4Address
+	}
+	binary.BigEndian.PutUint16(set[2:], uint16(len(set)))
+	msg := make([]byte, 16, 16+len(set))
+	binary.BigEndian.PutUint16(msg, 10)
+	binary.BigEndian.PutUint16(msg[2:], uint16(16+len(set)))
+	return append(msg, set...)
+}
+
+func TestTemplateLimits(t *testing.T) {
+	d := NewDecoder()
+	now := time.Now()
+	// One exporter gets at most maxTemplatesPerExporter templates.
+	for i := 0; i < 2*maxTemplatesPerExporter; i += 64 {
+		ids := make([]uint16, 64)
+		for j := range ids {
+			ids[j] = uint16(256 + i + j)
+		}
+		if _, _, err := d.Decode("10.0.0.1", ipfixTemplateMsg(ids...), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := d.Templates(); n != maxTemplatesPerExporter {
+		t.Fatalf("templates %d, want %d", n, maxTemplatesPerExporter)
+	}
+	if d.RejectedTemplates != maxTemplatesPerExporter {
+		t.Fatalf("rejected %d", d.RejectedTemplates)
+	}
+	// Refreshing a known template still works when the exporter is full,
+	// and another exporter is not crowded out.
+	d.Decode("10.0.0.1", ipfixTemplateMsg(256), now)
+	d.Decode("10.0.0.2", ipfixTemplateMsg(256), now)
+	if n := d.Templates(); n != maxTemplatesPerExporter+1 {
+		t.Fatalf("templates %d", n)
+	}
+	// Withdrawal frees a slot.
+	w := ipfixTemplateMsg(256)
+	w[16+4+2], w[16+4+3] = 0, 0 // field count 0: withdrawal
+	binary.BigEndian.PutUint16(w[16+2:], 8)
+	binary.BigEndian.PutUint16(w[2:], 24)
+	d.Decode("10.0.0.2", w[:24], now)
+	if n := d.Templates(); n != maxTemplatesPerExporter {
+		t.Fatalf("after withdrawal %d", n)
+	}
+}
+
+func TestFlowsPerPacketCap(t *testing.T) {
+	d := NewDecoder()
+	now := time.Now()
+	d.Decode("10.0.0.1", ipfixTemplateMsg(300), now)
+	// A data set of 8-byte records: far more than MaxFlowsPerPacket.
+	n := 3000
+	set := []byte{1, 44, 0, 0} // set id 300
+	for i := 0; i < n; i++ {
+		set = append(set, 10, 0, byte(i>>8), byte(i), 8, 8, 8, 8)
+	}
+	binary.BigEndian.PutUint16(set[2:], uint16(len(set)))
+	msg := make([]byte, 16, 16+len(set))
+	binary.BigEndian.PutUint16(msg, 10)
+	binary.BigEndian.PutUint16(msg[2:], uint16(16+len(set)))
+	msg = append(msg, set...)
+	fl, _, err := d.Decode("10.0.0.1", msg, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fl) != MaxFlowsPerPacket {
+		t.Fatalf("flows %d, want %d", len(fl), MaxFlowsPerPacket)
+	}
+}
