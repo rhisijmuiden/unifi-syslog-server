@@ -4,7 +4,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +18,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -110,7 +114,7 @@ func (s *Server) Handler() http.Handler {
 	if s.Cfg != nil {
 		proxies = parseProxies(s.Cfg.TrustedProxies)
 	}
-	r.Use(keepPeer, realIP(proxies), middleware.Recoverer, securityHeaders)
+	r.Use(keepPeer, realIP(proxies), middleware.Recoverer, securityHeaders(inlineScriptHashes(s.UI)))
 	// Go serves .js as text/javascript, so list it next to application/javascript.
 	r.Use(middleware.Compress(5, "application/json", "text/html", "text/css", "text/javascript", "application/javascript", "image/svg+xml"))
 
@@ -331,16 +335,55 @@ func (s *Server) Handler() http.Handler {
 
 // ---------------------------------------------------------------- middleware
 
-func securityHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "same-origin")
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'")
-		next.ServeHTTP(w, r)
-	})
+func securityHeaders(scriptHashes string) func(http.Handler) http.Handler {
+	csp := "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" + scriptHashes + "; connect-src 'self'"
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("Referrer-Policy", "same-origin")
+			// Public attack map links are made for wall screens, and signage
+			// players (Samsung MagicINFO, Xibo, Yodeck) show a web page inside a
+			// frame. The page is read-only and carries no session, so it may be
+			// framed; everything else may not.
+			if publicMapPage.MatchString(r.URL.EscapedPath()) {
+				h.Set("Content-Security-Policy", csp)
+			} else {
+				h.Set("X-Frame-Options", "DENY")
+				h.Set("Content-Security-Policy", csp+"; frame-ancestors 'none'")
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
+
+// inlineScriptHashes returns " 'sha256-…'" for every inline script in the
+// UI's index.html: the loader that starts the legacy bundle on old browser
+// engines (signage players, kiosks) is inline.
+func inlineScriptHashes(ui fs.FS) string {
+	if ui == nil {
+		return ""
+	}
+	b, err := fs.ReadFile(ui, "index.html")
+	if err != nil {
+		return ""
+	}
+	var out strings.Builder
+	for _, m := range inlineScript.FindAllSubmatch(b, -1) {
+		if len(bytes.TrimSpace(m[1])) == 0 {
+			continue
+		}
+		sum := sha256.Sum256(m[1])
+		out.WriteString(" 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'")
+	}
+	return out.String()
+}
+
+// The page of a public attack map link, and nothing else: a token is
+// base64url, so "..", "%2e" and other paths that reach the admin UI never match.
+var publicMapPage = regexp.MustCompile(`^/public/attack-map/[A-Za-z0-9_-]+/?$`)
+
+var inlineScript = regexp.MustCompile(`(?s)<script\b[^>]*>(.*?)</script>`)
 
 // csrf requires a custom header on state-changing requests; browsers do not
 // send it cross-site without a CORS preflight, which we never allow. API
