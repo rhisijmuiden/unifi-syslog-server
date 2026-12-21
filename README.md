@@ -91,6 +91,7 @@ Alert rules live under **Configuration → Alerts**. Each rule is a search plus 
 - **Fullscreen** (button or the <kbd>F</kbd> key) hides the menu and adds a large 24-hour clock and bigger numbers, for a TV in the office or the SOC. <kbd>Space</kbd> pauses.
 - **Zoom** with the mouse wheel, a pinch, a double-click or the + and − buttons, and drag to pan, for example to watch one region or your own country.
 - **Public links** (admins, the link button on the page): publish the map on its own page with a unique, secret URL, for a TV or a lobby screen, without signing in. Each link can be limited to some sites and revoked at any time. Public pages show no site names, internal addresses or firewall rule names.
+- **Signage players and older screens**: public links work on Samsung MagicINFO / Tizen players (Tizen 4, 2018, and newer) and other kiosk browsers with an older Chromium engine: those get a compatible build of the page automatically. Public links may also be shown inside a frame (MagicINFO web elements, Xibo, Yodeck); the rest of the app may not.
 - **Firewall locations** (admins, the settings button on the page): one shield per site, placed in the middle of a country or at exact coordinates. Sites without their own firewall use the one for *all other sites*.
 - **Demo data**: switch to generated traffic to try it out or to show it before syslog for blocked traffic is enabled. The arrows need GeoIP and logging of blocked traffic on the firewall rules (see the how-to guides).
 

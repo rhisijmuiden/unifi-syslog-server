@@ -4,11 +4,23 @@ import { writeFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import legacy from '@vitejs/plugin-legacy'
+import legacyCss from './scripts/legacy-css.mjs'
 
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    // Wall screens run old browser engines: Samsung MagicINFO players use the
+    // Chromium of their Tizen version (Tizen 4 = Chromium 56 ... Tizen 8 =
+    // Chromium 108). Engines older than Chrome 105 (no import.meta.resolve)
+    // get a SystemJS bundle with polyfills; newer ones keep the modern chunks.
+    legacy({
+      targets: ['chrome >= 56', 'safari >= 11', 'firefox >= 60'],
+      modernTargets: ['chrome >= 105', 'edge >= 105', 'safari >= 16.4', 'firefox >= 106'],
+    }),
+    // Tailwind 4 CSS needs Chrome 111+: old engines get a flattened copy.
+    legacyCss(),
     // emptyOutDir removes the committed dist/.gitkeep, which go:embed needs
     // so that `go test ./...` works before the UI is built.
     { name: 'keep-gitkeep', closeBundle: () => writeFileSync('dist/.gitkeep', '') },

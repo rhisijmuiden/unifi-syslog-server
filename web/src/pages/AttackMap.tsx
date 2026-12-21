@@ -150,7 +150,26 @@ const WINDOW_MS = 15 * 60_000
 const LIVE_QUERY = 'category:firewall action:block OR category:ips'
 
 // 24-hour time, also in English, as on a SOC wall clock.
-const time24 = (d: Date | number) => new Date(d).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+// hour12 as well: engines before Chrome 73 (old signage players) ignore hourCycle.
+const time24 = (d: Date | number) => new Date(d).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', hour12: false })
+
+// Fullscreen API with the webkit-prefixed fallback of old engines (Chrome < 71,
+// Samsung Tizen signage players), where requestFullscreen may not return a promise.
+type FsDoc = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void }
+type FsEl = HTMLElement & { webkitRequestFullscreen?: () => void }
+const fsElement = () => document.fullscreenElement ?? (document as FsDoc).webkitFullscreenElement ?? null
+function fsExit() {
+  const d = document as FsDoc
+  if (d.exitFullscreen) void d.exitFullscreen()?.catch?.(() => {})
+  else d.webkitExitFullscreen?.()
+}
+function fsRequest(el: FsEl, onFail: () => void) {
+  try {
+    const p = el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen?.()
+    if (p && typeof p.catch === 'function') p.catch(onFail)
+    else if (!el.requestFullscreen && !el.webkitRequestFullscreen) onFail()
+  } catch { onFail() }
+}
 
 interface PublicRow { ts: string; cc: string; ip: string; port: number; proto: string; kind: Kind; rule?: string; site: string }
 
@@ -256,19 +275,20 @@ export default function AttackMap({ share }: { share?: string } = {}) {
 
   // Fullscreen
   useEffect(() => {
-    const h = () => setFull(document.fullscreenElement === rootRef.current)
+    const h = () => setFull(fsElement() === rootRef.current)
     document.addEventListener('fullscreenchange', h)
+    document.addEventListener('webkitfullscreenchange', h)
     const k = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input,textarea,select')) return
       if (e.key === 'f') toggleFull()
       if (e.key === ' ') { e.preventDefault(); setPaused((p) => !p) }
     }
     window.addEventListener('keydown', k)
-    return () => { document.removeEventListener('fullscreenchange', h); window.removeEventListener('keydown', k) }
+    return () => { document.removeEventListener('fullscreenchange', h); document.removeEventListener('webkitfullscreenchange', h); window.removeEventListener('keydown', k) }
   }, [])
   const toggleFull = () => {
-    if (document.fullscreenElement) document.exitFullscreen()
-    else rootRef.current?.requestFullscreen().catch(() => setFull((f) => !f))
+    if (fsElement()) fsExit()
+    else if (rootRef.current) fsRequest(rootRef.current, () => setFull((f) => !f))
   }
 
   const stats = useMemo(() => {
@@ -601,11 +621,19 @@ function MapStage({ countries, homes, queue, counts, paused }: {
   useEffect(() => {
     const el = wrap.current
     if (!el) return
-    const ro = new ResizeObserver(() => {
+    const fit = () => {
       const { width, height } = el.getBoundingClientRect()
       const s = Math.min(width / W, height / H)
       setBox({ w: width, h: height, x: (width - W * s) / 2, y: (height - H * s) / 2, sc: s || 1 })
-    })
+    }
+    // Engines before Chrome 64 (Tizen 4 and 5 signage players) have no
+    // ResizeObserver; window resizes are all that changes the size there.
+    if (typeof ResizeObserver === 'undefined') {
+      fit()
+      window.addEventListener('resize', fit)
+      return () => window.removeEventListener('resize', fit)
+    }
+    const ro = new ResizeObserver(fit)
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
